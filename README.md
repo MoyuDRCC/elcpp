@@ -8,6 +8,8 @@
 
 Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核 ｜ 124 个内置组件与 12 大零依赖原生引擎
 
+**中文** | [English](README.en.md)
+
 [![License](https://img.shields.io/badge/License-Apache%202.0-blue.svg)](LICENSE)
 [![C++20](https://img.shields.io/badge/C%2B%2B-20-00599C?logo=cplusplus&logoColor=white)](CMakeLists.txt)
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20x64%2Fx86%20%7C%20Linux%20x64%2FARM64%2FARMv7-2EA44F)](#构建与交叉编译)
