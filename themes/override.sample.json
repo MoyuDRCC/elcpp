@@ -1,0 +1,9 @@
+{
+  "name": "override-sample",
+  "tokens": {
+    "color.primary": "#7C5CFF",
+    "color.primary.hover": "#8E75FF",
+    "radius.md": 10
+  },
+  "components": {}
+}

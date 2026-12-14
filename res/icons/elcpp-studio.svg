@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <title>elcpp Studio</title>
+  <rect width="1024" height="1024" rx="224" fill="#4A6682"/>
+  <polygon points="512,267 812,372 512,477 212,372" fill="#FFFFFF"/>
+  <polygon points="512,407 812,512 512,617 212,512" fill="#D8E2EC"/>
+  <polygon points="512,547 812,652 512,757 212,652" fill="#AEBFD1"/>
+</svg>

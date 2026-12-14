@@ -1,0 +1,2 @@
+# 脚本按 LF 入库与检出：CRLF 会破坏 shebang，Linux 上直接无法执行
+*.sh text eol=lf

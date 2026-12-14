@@ -1,0 +1,2 @@
+// 演示台可执行文件图标：扁平化层叠菱形，由 tools/icons/make_icons.py 生成
+IDI_ICON1 ICON "icons/elcpp-studio.ico"

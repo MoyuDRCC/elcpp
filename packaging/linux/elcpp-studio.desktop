@@ -1,0 +1,15 @@
+[Desktop Entry]
+Type=Application
+Name=elcpp Studio
+Name[zh_CN]=elcpp 演示台
+GenericName=UI Framework Demo
+GenericName[zh_CN]=UI 框架演示台
+Comment=Declarative C++20 UI framework demo: components, workspace and layout bench
+Comment[zh_CN]=声明式 C++20 UI 框架演示台：组件规范 / 工作台 / 布局基准
+Exec=el_demo
+Icon=elcpp-studio
+Terminal=false
+Categories=Development;
+Keywords=elcpp;ui;framework;demo;
+StartupNotify=true
+StartupWMClass=el_demo

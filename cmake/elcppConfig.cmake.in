@@ -1,0 +1,147 @@
+# elcpp 二进制 SDK 的 CMake 包配置文件（可重定位，支持 Windows 与 Linux x86/ARM）
+# 提供目标：
+#   elcpp::elcpp  （推荐主目标）
+#   elcpp::el_app （兼容源码嵌入名称的别名）
+
+if (NOT CMAKE_SYSTEM_NAME STREQUAL "@EL_SDK_OS@")
+  set(elcpp_FOUND FALSE)
+  set(elcpp_NOT_FOUND_MESSAGE
+      "elcpp SDK 操作系统不匹配：当前目标为 ${CMAKE_SYSTEM_NAME}，但该 SDK 为 @EL_SDK_OS@。")
+  return()
+endif()
+
+string(TOLOWER "${CMAKE_SYSTEM_PROCESSOR}" _elcpp_cur_proc)
+if (_elcpp_cur_proc MATCHES "^(aarch64|arm64)$")
+  set(_elcpp_cur_arch "arm64")
+elseif (_elcpp_cur_proc MATCHES "^arm")
+  set(_elcpp_cur_arch "armv7")
+elseif (CMAKE_SIZEOF_VOID_P EQUAL 4)
+  set(_elcpp_cur_arch "x86")
+else()
+  set(_elcpp_cur_arch "x64")
+endif()
+
+if (NOT _elcpp_cur_arch STREQUAL "@EL_SDK_ARCH@" OR NOT CMAKE_SIZEOF_VOID_P EQUAL @EL_SDK_PTR_SIZE@)
+  set(elcpp_FOUND FALSE)
+  set(elcpp_NOT_FOUND_MESSAGE
+      "elcpp SDK 架构不匹配：当前工程为 ${_elcpp_cur_arch}（${CMAKE_SIZEOF_VOID_P} 字节），"
+      "但该 SDK 为 @EL_SDK_ARCH@（@EL_SDK_PTR_SIZE@ 字节）。")
+  unset(_elcpp_cur_proc)
+  unset(_elcpp_cur_arch)
+  return()
+endif()
+unset(_elcpp_cur_proc)
+unset(_elcpp_cur_arch)
+
+get_filename_component(_elcpp_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+
+set(ELCPP_VERSION "@EL_VERSION_STRING@")
+set(ELCPP_VERSION_MAJOR @EL_VERSION_MAJOR@)
+set(ELCPP_VERSION_MINOR @EL_VERSION_MINOR@)
+set(ELCPP_VERSION_PATCH @EL_VERSION_PATCH@)
+set(ELCPP_OS "@EL_SDK_OS@")
+set(ELCPP_ARCH "@EL_SDK_ARCH@")
+set(ELCPP_CRT "@EL_SDK_CRT@")
+set(ELCPP_THEMES_DIR "${_elcpp_prefix}/themes")
+
+if (WIN32)
+  set(ELCPP_MANIFEST "${_elcpp_prefix}/share/elcpp/app.manifest")
+  set(_elcpp_lib_release "${_elcpp_prefix}/lib/elcpp.lib")
+  if (NOT EXISTS "${_elcpp_lib_release}" AND EXISTS "${_elcpp_prefix}/lib/elcpp_mt.lib")
+    set(_elcpp_lib_release "${_elcpp_prefix}/lib/elcpp_mt.lib")
+  elseif (CMAKE_MSVC_RUNTIME_LIBRARY MATCHES "MultiThreaded$" AND EXISTS "${_elcpp_prefix}/lib/elcpp_mt.lib")
+    set(_elcpp_lib_release "${_elcpp_prefix}/lib/elcpp_mt.lib")
+  endif()
+  set(_elcpp_lib_debug "${_elcpp_prefix}/lib/elcppd.lib")
+else()
+  set(_elcpp_lib_release "${_elcpp_prefix}/lib/libelcpp.a")
+  set(_elcpp_lib_debug "${_elcpp_prefix}/lib/libelcppd.a")
+endif()
+
+set(_elcpp_has_release FALSE)
+set(_elcpp_has_debug FALSE)
+if (EXISTS "${_elcpp_lib_release}")
+  set(_elcpp_has_release TRUE)
+endif()
+if (EXISTS "${_elcpp_lib_debug}")
+  set(_elcpp_has_debug TRUE)
+endif()
+
+if (NOT _elcpp_has_release AND NOT _elcpp_has_debug)
+  set(elcpp_FOUND FALSE)
+  set(elcpp_NOT_FOUND_MESSAGE "未在 ${_elcpp_prefix}/lib 下找到 elcpp 静态库文件")
+  return()
+endif()
+
+if (NOT TARGET elcpp::elcpp)
+  add_library(elcpp::elcpp STATIC IMPORTED GLOBAL)
+
+  if (WIN32)
+    # 与仓库内 el_plat_win 的链接表保持一致：无障碍（UIA Provider）、COM 智能指针与 WebView2 静态加载器所需系统库
+    set(_elcpp_sys_libs
+      d2d1 dwrite d3d11 dxgi dcomp windowscodecs ole32 oleaut32
+      user32 advapi32 dwmapi imm32 gdi32 shell32 shlwapi version uiautomationcore ws2_32
+    )
+    if (_elcpp_has_debug AND NOT _elcpp_has_release)
+      list(APPEND _elcpp_sys_libs dbghelp)
+    elseif (_elcpp_has_debug)
+      list(APPEND _elcpp_sys_libs $<$<CONFIG:Debug>:dbghelp>)
+    endif()
+    set_target_properties(elcpp::elcpp PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${_elcpp_prefix}/include"
+      INTERFACE_COMPILE_FEATURES "cxx_std_20"
+      INTERFACE_COMPILE_DEFINITIONS "UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN"
+      INTERFACE_COMPILE_OPTIONS "$<$<CXX_COMPILER_ID:MSVC>:/utf-8>"
+      INTERFACE_LINK_LIBRARIES "${_elcpp_sys_libs}"
+    )
+  else()
+    include(CMakeFindDependencyMacro)
+    include("${CMAKE_CURRENT_LIST_DIR}/el_linux_deps.cmake")
+    find_dependency(Threads)
+    el_find_linux_deps()
+    set_target_properties(elcpp::elcpp PROPERTIES
+      INTERFACE_INCLUDE_DIRECTORIES "${_elcpp_prefix}/include"
+      INTERFACE_COMPILE_FEATURES "cxx_std_20"
+      INTERFACE_LINK_LIBRARIES "el_deps_cairo;el_deps_plat;Threads::Threads;${CMAKE_DL_LIBS}"
+    )
+  endif()
+
+  if (_elcpp_has_release AND _elcpp_has_debug)
+    set_target_properties(elcpp::elcpp PROPERTIES
+      IMPORTED_CONFIGURATIONS "RELEASE;DEBUG"
+      IMPORTED_LOCATION_RELEASE "${_elcpp_lib_release}"
+      IMPORTED_LOCATION_DEBUG "${_elcpp_lib_debug}"
+      MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release
+      MAP_IMPORTED_CONFIG_MINSIZEREL Release
+    )
+  elseif (_elcpp_has_release)
+    set_target_properties(elcpp::elcpp PROPERTIES
+      IMPORTED_LOCATION "${_elcpp_lib_release}"
+      IMPORTED_CONFIGURATIONS "RELEASE"
+      IMPORTED_LOCATION_RELEASE "${_elcpp_lib_release}"
+      MAP_IMPORTED_CONFIG_DEBUG Release
+      MAP_IMPORTED_CONFIG_RELWITHDEBINFO Release
+      MAP_IMPORTED_CONFIG_MINSIZEREL Release
+    )
+  else()
+    set_target_properties(elcpp::elcpp PROPERTIES
+      IMPORTED_LOCATION "${_elcpp_lib_debug}"
+      IMPORTED_CONFIGURATIONS "DEBUG"
+      IMPORTED_LOCATION_DEBUG "${_elcpp_lib_debug}"
+      MAP_IMPORTED_CONFIG_RELEASE Debug
+      MAP_IMPORTED_CONFIG_RELWITHDEBINFO Debug
+      MAP_IMPORTED_CONFIG_MINSIZEREL Debug
+    )
+  endif()
+endif()
+
+if (NOT TARGET elcpp::el_app)
+  add_library(elcpp::el_app ALIAS elcpp::elcpp)
+endif()
+
+unset(_elcpp_prefix)
+unset(_elcpp_lib_release)
+unset(_elcpp_lib_debug)
+unset(_elcpp_has_release)
+unset(_elcpp_has_debug)
+unset(_elcpp_sys_libs)

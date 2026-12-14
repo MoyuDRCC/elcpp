@@ -1,0 +1,395 @@
+{
+  "version": 6,
+  "configurePresets": [
+    {
+      "name": "_base",
+      "hidden": true,
+      "generator": "Ninja"
+    },
+    {
+      "name": "_win",
+      "hidden": true,
+      "inherits": "_base",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      }
+    },
+    {
+      "name": "_win-release",
+      "hidden": true,
+      "inherits": "_win",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "_win-release-mt",
+      "hidden": true,
+      "inherits": "_win",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release",
+        "CMAKE_MSVC_RUNTIME_LIBRARY": "MultiThreaded"
+      }
+    },
+    {
+      "name": "_win-debug",
+      "hidden": true,
+      "inherits": "_win",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "_sdk",
+      "hidden": true,
+      "cacheVariables": {
+        "EL_BUILD_DEMOS": "OFF",
+        "EL_BUILD_SDK": "ON",
+        "EL_ENABLE_LTCG": "OFF"
+      }
+    },
+    {
+      "name": "_linux",
+      "hidden": true,
+      "inherits": "_base",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Linux"
+      }
+    },
+    {
+      "name": "_linux-release",
+      "hidden": true,
+      "inherits": "_linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "_linux-debug",
+      "hidden": true,
+      "inherits": "_linux",
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Debug"
+      }
+    },
+    {
+      "name": "_cross",
+      "hidden": true,
+      "inherits": "_base",
+      "condition": {
+        "type": "equals",
+        "lhs": "${hostSystemName}",
+        "rhs": "Windows"
+      },
+      "cacheVariables": {
+        "CMAKE_BUILD_TYPE": "Release"
+      }
+    },
+    {
+      "name": "win-x64-release",
+      "displayName": "Windows x64 演示台 (Release)",
+      "inherits": "_win-release",
+      "binaryDir": "${sourceDir}/build/win-x64/release"
+    },
+    {
+      "name": "win-x64-release-mt",
+      "displayName": "Windows x64 演示台 (Release, 静态 CRT)",
+      "inherits": "_win-release-mt",
+      "binaryDir": "${sourceDir}/build/win-x64/release-mt"
+    },
+    {
+      "name": "win-x64-debug",
+      "displayName": "Windows x64 演示台 (Debug)",
+      "inherits": "_win-debug",
+      "binaryDir": "${sourceDir}/build/win-x64/debug"
+    },
+    {
+      "name": "win-x64-sdk",
+      "displayName": "Windows x64 SDK",
+      "inherits": [
+        "_win-release",
+        "_sdk"
+      ],
+      "binaryDir": "${sourceDir}/build/win-x64/sdk"
+    },
+    {
+      "name": "win-x64-sdk-mt",
+      "displayName": "Windows x64 SDK (静态 CRT)",
+      "inherits": [
+        "_win-release-mt",
+        "_sdk"
+      ],
+      "binaryDir": "${sourceDir}/build/win-x64/sdk-mt"
+    },
+    {
+      "name": "win-x64-sdk-debug",
+      "displayName": "Windows x64 SDK (Debug)",
+      "inherits": [
+        "_win-debug",
+        "_sdk"
+      ],
+      "binaryDir": "${sourceDir}/build/win-x64/sdk-debug"
+    },
+    {
+      "name": "win-x86-release",
+      "displayName": "Windows x86 演示台 (Release)",
+      "inherits": "_win-release",
+      "binaryDir": "${sourceDir}/build/win-x86/release"
+    },
+    {
+      "name": "win-x86-release-mt",
+      "displayName": "Windows x86 演示台 (Release, 静态 CRT)",
+      "inherits": "_win-release-mt",
+      "binaryDir": "${sourceDir}/build/win-x86/release-mt"
+    },
+    {
+      "name": "win-x86-debug",
+      "displayName": "Windows x86 演示台 (Debug)",
+      "inherits": "_win-debug",
+      "binaryDir": "${sourceDir}/build/win-x86/debug"
+    },
+    {
+      "name": "win-x86-sdk",
+      "displayName": "Windows x86 SDK",
+      "inherits": [
+        "_win-release",
+        "_sdk"
+      ],
+      "binaryDir": "${sourceDir}/build/win-x86/sdk"
+    },
+    {
+      "name": "win-x86-sdk-mt",
+      "displayName": "Windows x86 SDK (静态 CRT)",
+      "inherits": [
+        "_win-release-mt",
+        "_sdk"
+      ],
+      "binaryDir": "${sourceDir}/build/win-x86/sdk-mt"
+    },
+    {
+      "name": "win-x86-sdk-debug",
+      "displayName": "Windows x86 SDK (Debug)",
+      "inherits": [
+        "_win-debug",
+        "_sdk"
+      ],
+      "binaryDir": "${sourceDir}/build/win-x86/sdk-debug"
+    },
+    {
+      "name": "linux-x64-release",
+      "displayName": "Linux x64 演示台 (本机编译)",
+      "inherits": "_linux-release",
+      "binaryDir": "${sourceDir}/build/linux-x64/release"
+    },
+    {
+      "name": "linux-x64-debug",
+      "displayName": "Linux x64 演示台 (本机编译, Debug)",
+      "inherits": "_linux-debug",
+      "binaryDir": "${sourceDir}/build/linux-x64/debug"
+    },
+    {
+      "name": "linux-x64-sdk",
+      "displayName": "Linux x64 SDK (本机编译)",
+      "inherits": [
+        "_linux-release",
+        "_sdk"
+      ],
+      "binaryDir": "${sourceDir}/build/linux-x64/sdk"
+    },
+    {
+      "name": "linux-arm64-release",
+      "displayName": "Linux ARM64 演示台 (本机交叉)",
+      "inherits": [
+        "_linux-release"
+      ],
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-aarch64.cmake",
+      "binaryDir": "${sourceDir}/build/linux-arm64/release"
+    },
+    {
+      "name": "linux-arm64-sdk",
+      "displayName": "Linux ARM64 SDK (本机交叉)",
+      "inherits": [
+        "_linux-release",
+        "_sdk"
+      ],
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-aarch64.cmake",
+      "binaryDir": "${sourceDir}/build/linux-arm64/sdk"
+    },
+    {
+      "name": "linux-armv7-release",
+      "displayName": "Linux ARM32 演示台 (本机交叉)",
+      "inherits": [
+        "_linux-release"
+      ],
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-armv7.cmake",
+      "binaryDir": "${sourceDir}/build/linux-armv7/release"
+    },
+    {
+      "name": "linux-armv7-sdk",
+      "displayName": "Linux ARM32 SDK (本机交叉)",
+      "inherits": [
+        "_linux-release",
+        "_sdk"
+      ],
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-armv7.cmake",
+      "binaryDir": "${sourceDir}/build/linux-armv7/sdk"
+    },
+    {
+      "name": "cross-linux-x64-release",
+      "displayName": "Linux x64 演示台 (Windows 交叉)",
+      "inherits": "_cross",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-x64.cmake",
+      "binaryDir": "${sourceDir}/build/cross-linux-x64/release"
+    },
+    {
+      "name": "cross-linux-x64-sdk",
+      "displayName": "Linux x64 SDK (Windows 交叉)",
+      "inherits": [
+        "_cross",
+        "_sdk"
+      ],
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-x64.cmake",
+      "binaryDir": "${sourceDir}/build/cross-linux-x64/sdk"
+    },
+    {
+      "name": "cross-linux-arm64-release",
+      "displayName": "Linux ARM64 演示台 (Windows 交叉)",
+      "inherits": "_cross",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/zig-aarch64.cmake",
+      "binaryDir": "${sourceDir}/build/cross-linux-arm64/release"
+    },
+    {
+      "name": "cross-linux-arm64-sdk",
+      "displayName": "Linux ARM64 SDK (Windows 交叉)",
+      "inherits": [
+        "_cross",
+        "_sdk"
+      ],
+      "toolchainFile": "${sourceDir}/cmake/toolchains/zig-aarch64.cmake",
+      "binaryDir": "${sourceDir}/build/cross-linux-arm64/sdk"
+    },
+    {
+      "name": "cross-linux-armv7-release",
+      "displayName": "Linux ARM32 演示台 (Windows 交叉)",
+      "inherits": "_cross",
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-armv7.cmake",
+      "binaryDir": "${sourceDir}/build/cross-linux-armv7/release"
+    },
+    {
+      "name": "cross-linux-armv7-sdk",
+      "displayName": "Linux ARM32 SDK (Windows 交叉)",
+      "inherits": [
+        "_cross",
+        "_sdk"
+      ],
+      "toolchainFile": "${sourceDir}/cmake/toolchains/linux-armv7.cmake",
+      "binaryDir": "${sourceDir}/build/cross-linux-armv7/sdk"
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "win-x64-release",
+      "configurePreset": "win-x64-release"
+    },
+    {
+      "name": "win-x64-release-mt",
+      "configurePreset": "win-x64-release-mt"
+    },
+    {
+      "name": "win-x64-debug",
+      "configurePreset": "win-x64-debug"
+    },
+    {
+      "name": "win-x64-sdk",
+      "configurePreset": "win-x64-sdk"
+    },
+    {
+      "name": "win-x64-sdk-mt",
+      "configurePreset": "win-x64-sdk-mt"
+    },
+    {
+      "name": "win-x64-sdk-debug",
+      "configurePreset": "win-x64-sdk-debug"
+    },
+    {
+      "name": "win-x86-release",
+      "configurePreset": "win-x86-release"
+    },
+    {
+      "name": "win-x86-release-mt",
+      "configurePreset": "win-x86-release-mt"
+    },
+    {
+      "name": "win-x86-debug",
+      "configurePreset": "win-x86-debug"
+    },
+    {
+      "name": "win-x86-sdk",
+      "configurePreset": "win-x86-sdk"
+    },
+    {
+      "name": "win-x86-sdk-mt",
+      "configurePreset": "win-x86-sdk-mt"
+    },
+    {
+      "name": "win-x86-sdk-debug",
+      "configurePreset": "win-x86-sdk-debug"
+    },
+    {
+      "name": "linux-x64-release",
+      "configurePreset": "linux-x64-release"
+    },
+    {
+      "name": "linux-x64-debug",
+      "configurePreset": "linux-x64-debug"
+    },
+    {
+      "name": "linux-x64-sdk",
+      "configurePreset": "linux-x64-sdk"
+    },
+    {
+      "name": "linux-arm64-release",
+      "configurePreset": "linux-arm64-release"
+    },
+    {
+      "name": "linux-arm64-sdk",
+      "configurePreset": "linux-arm64-sdk"
+    },
+    {
+      "name": "linux-armv7-release",
+      "configurePreset": "linux-armv7-release"
+    },
+    {
+      "name": "linux-armv7-sdk",
+      "configurePreset": "linux-armv7-sdk"
+    },
+    {
+      "name": "cross-linux-x64-release",
+      "configurePreset": "cross-linux-x64-release"
+    },
+    {
+      "name": "cross-linux-x64-sdk",
+      "configurePreset": "cross-linux-x64-sdk"
+    },
+    {
+      "name": "cross-linux-arm64-release",
+      "configurePreset": "cross-linux-arm64-release"
+    },
+    {
+      "name": "cross-linux-arm64-sdk",
+      "configurePreset": "cross-linux-arm64-sdk"
+    },
+    {
+      "name": "cross-linux-armv7-release",
+      "configurePreset": "cross-linux-armv7-release"
+    },
+    {
+      "name": "cross-linux-armv7-sdk",
+      "configurePreset": "cross-linux-armv7-sdk"
+    }
+  ]
+}

@@ -1,0 +1,64 @@
+# 安装期动态生成 SDK 元数据（读取最新构建生成的版本号，保证与静态库内置版本完全一致）
+set(_el_ver_file "@EL_VERSION_CMAKE@")
+if (NOT EXISTS "${_el_ver_file}")
+  message(FATAL_ERROR "Missing generated version file: ${_el_ver_file}. Please build target el_sdk before installing.")
+endif()
+include("${_el_ver_file}")
+
+set(EL_SDK_OS "@EL_SDK_OS@")
+set(EL_SDK_ARCH "@EL_SDK_ARCH@")
+set(EL_SDK_PTR_SIZE "@EL_SDK_PTR_SIZE@")
+set(EL_SDK_BUILD_TYPE "@EL_SDK_BUILD_TYPE@")
+set(EL_SDK_CRT "@EL_SDK_CRT@")
+set(EL_SDK_LTCG "@EL_SDK_LTCG@")
+set(EL_SDK_COMPILER "@CMAKE_CXX_COMPILER_ID@ @CMAKE_CXX_COMPILER_VERSION@")
+
+set(_el_dest "$ENV{DESTDIR}${CMAKE_INSTALL_PREFIX}")
+file(MAKE_DIRECTORY "${_el_dest}/lib/cmake/elcpp")
+file(MAKE_DIRECTORY "${_el_dest}/share/elcpp")
+
+configure_file("@CMAKE_CURRENT_SOURCE_DIR@/cmake/elcppConfig.cmake.in"
+               "${_el_dest}/lib/cmake/elcpp/elcppConfig.cmake" @ONLY)
+configure_file("@CMAKE_CURRENT_SOURCE_DIR@/cmake/elcppConfigVersion.cmake.in"
+               "${_el_dest}/lib/cmake/elcpp/elcppConfigVersion.cmake" @ONLY)
+if (EL_SDK_OS STREQUAL "Windows")
+  configure_file("@CMAKE_CURRENT_SOURCE_DIR@/cmake/elcpp.props.in"
+                 "${_el_dest}/share/elcpp/elcpp.props" @ONLY)
+endif()
+
+set(_el_git_rev "unknown")
+find_program(_el_git git)
+if (_el_git)
+  execute_process(
+    COMMAND "${_el_git}" -C "@CMAKE_CURRENT_SOURCE_DIR@" rev-parse --short HEAD
+    OUTPUT_VARIABLE _el_git_out
+    RESULT_VARIABLE _el_git_rc
+    OUTPUT_STRIP_TRAILING_WHITESPACE
+    ERROR_QUIET
+  )
+  if (_el_git_rc EQUAL 0 AND NOT _el_git_out STREQUAL "")
+    set(_el_git_rev "${_el_git_out}")
+  endif()
+endif()
+
+set(_el_libs_list "")
+foreach(_cand elcpp.lib elcpp_mt.lib elcppd.lib libelcpp.a libelcppd.a)
+  if (EXISTS "${_el_dest}/lib/${_cand}")
+    list(APPEND _el_libs_list "${_cand}")
+  endif()
+endforeach()
+string(JOIN ", " _el_libs_text ${_el_libs_list})
+
+file(WRITE "${_el_dest}/VERSION.txt"
+"version=${EL_VERSION_STRING}
+os=${EL_SDK_OS}
+arch=${EL_SDK_ARCH}
+build_type=${EL_SDK_BUILD_TYPE}
+crt=${EL_SDK_CRT}
+ltcg=${EL_SDK_LTCG}
+compiler=${EL_SDK_COMPILER}
+git=${_el_git_rev}
+libs=${_el_libs_text}
+")
+
+message(STATUS "Installed elcpp SDK ${EL_VERSION_STRING} (${EL_SDK_OS}/${EL_SDK_ARCH}, ${EL_SDK_BUILD_TYPE}) -> ${_el_dest}")

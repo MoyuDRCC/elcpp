@@ -1,0 +1,33 @@
+{
+  "name": "dark",
+  "tokens": {
+    "color.primary": "#6082A3",
+    "color.primary.hover": "#7294B5",
+    "color.primary.active": "#4F7090",
+    "color.primary.subtle": "#1E2936",
+    "color.success": "#3ECF8E",
+    "color.success.subtle": "#122B22",
+    "color.warning": "#F5A623",
+    "color.warning.subtle": "#2B2112",
+    "color.danger": "#E5484D",
+    "color.danger.subtle": "#2E1619",
+    "color.info": "#8494A7",
+    "color.text.primary": "#EDF1F5",
+    "color.text.regular": "#B9C4D1",
+    "color.text.secondary": "#7F8D9E",
+    "color.text.placeholder": "#5B6778",
+    "color.text.disabled": "#455060",
+    "color.bg.page": "#10141A",
+    "color.bg.card": "#161B22",
+    "color.bg.hover": "#1E2530",
+    "color.bg.active": "#27303E",
+    "color.mask": "#0000008C",
+    "color.border.base": "#323D4D",
+    "color.border.light": "#242C38",
+    "color.border.lighter": "#1C232D",
+    "color.selection.bg": "#2A3E54",
+    "text.antialias": "grayscale",
+    "tooltip.bg": "#222A36",
+    "tooltip.text": "#EDF1F5"
+  }
+}

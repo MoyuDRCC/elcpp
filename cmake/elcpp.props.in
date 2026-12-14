@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  elcpp 二进制 SDK 属性表（版本 @EL_VERSION_STRING@ / @EL_SDK_ARCH@ / CRT=@EL_SDK_CRT@）
+  在 Visual Studio .vcxproj 中通过“属性管理器 -> 添加现有属性表”引入即可自动配置头文件、静态库与系统依赖。
+-->
+<Project ToolsVersion="4.0" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
+  <PropertyGroup Label="ElcppSdkMacros">
+    <ElcppRoot>$([System.IO.Path]::GetFullPath('$(MSBuildThisFileDirectory)..\..'))\</ElcppRoot>
+    <ElcppVersion>@EL_VERSION_STRING@</ElcppVersion>
+    <ElcppArch>@EL_SDK_ARCH@</ElcppArch>
+    <ElcppManifest>$(ElcppRoot)share\elcpp\app.manifest</ElcppManifest>
+  </PropertyGroup>
+
+  <ItemDefinitionGroup>
+    <ClCompile>
+      <AdditionalIncludeDirectories>$(ElcppRoot)include;%(AdditionalIncludeDirectories)</AdditionalIncludeDirectories>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <PreprocessorDefinitions>UNICODE;_UNICODE;NOMINMAX;WIN32_LEAN_AND_MEAN;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <AdditionalLibraryDirectories>$(ElcppRoot)lib;%(AdditionalLibraryDirectories)</AdditionalLibraryDirectories>
+      <AdditionalDependencies>d2d1.lib;dwrite.lib;d3d11.lib;dxgi.lib;dcomp.lib;windowscodecs.lib;ole32.lib;user32.lib;advapi32.lib;dwmapi.lib;imm32.lib;gdi32.lib;shell32.lib;shlwapi.lib;version.lib;uiautomationcore.lib;oleaut32.lib;ws2_32.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'=='Debug' and Exists('$(ElcppRoot)lib\elcppd.lib')">
+    <Link>
+      <AdditionalDependencies>elcppd.lib;dbghelp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'!='Debug' and ('$(Configuration)'=='Release-MT' or '$(RuntimeLibrary)'=='MultiThreaded') and Exists('$(ElcppRoot)lib\elcpp_mt.lib')">
+    <Link>
+      <AdditionalDependencies>elcpp_mt.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="'$(Configuration)'!='Debug' and '$(Configuration)'!='Release-MT' and '$(RuntimeLibrary)'!='MultiThreaded' and Exists('$(ElcppRoot)lib\elcpp.lib')">
+    <Link>
+      <AdditionalDependencies>elcpp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+
+  <ItemDefinitionGroup Condition="!Exists('$(ElcppRoot)lib\elcpp.lib') and !Exists('$(ElcppRoot)lib\elcpp_mt.lib') and Exists('$(ElcppRoot)lib\elcppd.lib')">
+    <Link>
+      <AdditionalDependencies>elcppd.lib;dbghelp.lib;%(AdditionalDependencies)</AdditionalDependencies>
+    </Link>
+  </ItemDefinitionGroup>
+</Project>
