@@ -346,6 +346,10 @@ View::View(Platform& platform, Window& window, Surface& surface, Slot root, bool
     root_.layout = LayoutKind::Stack;
     root_.setFlag(kNodeHitTestable, true);
     windowSize_ = window.size();
+    if (windowSize_.w > 0.f && windowSize_.h > 0.f) {
+        lastNonMinWindowSize_ = windowSize_;
+    }
+    lastWindowMaximized_ = window.isMaximized();
     dpi_ = window.dpi();
     surfaceSize_ = windowSize_;   // 交换链已由装配层按初始尺寸建好
     surfaceDpi_ = dpi_;
@@ -887,6 +891,40 @@ bool View::applySurfaceSize() {
     return ok;
 }
 
+void View::syncWindowMetrics(Size sz, bool fromResizeEvent) {
+    const bool minimized = (sz.w <= 0.f || sz.h <= 0.f) ||
+                           (window_ && window_->windowState() == WindowState::Minimized);
+    if (minimized) {
+        // 最小化时跳过标脏并保留先前有效视口尺寸，防止自定义无边框窗口的 160×28 图标栏尺寸污染行高缓存
+        return;
+    }
+    windowSize_ = sz;
+    const bool sizeChanged = std::fabs(sz.w - lastNonMinWindowSize_.w) > 0.5f ||
+                             std::fabs(sz.h - lastNonMinWindowSize_.h) > 0.5f;
+    const bool maxNow = window_ && window_->isMaximized();
+    const bool maxChanged = maxNow != lastWindowMaximized_;
+    if (sizeChanged || maxChanged) {
+        lastNonMinWindowSize_ = sz;
+        lastWindowMaximized_ = maxNow;
+        if (sizeChanged) windowResizedThisFrame_ = true;
+        // 最大化/还原属于低频窗口环境切换，递增 memoEpoch 确保被 MemoScope 包裹的标题栏也能同步刷新
+        if (maxChanged) ++composer_.memoEpoch;
+        composer_.dirtyCompose = true;
+        composer_.fullComposeDirty = true;
+        composer_.dirtyLayout = true;
+        composer_.dirtyPaint = true;
+        composer_.paintDirtyFull = true;
+        composer_.paintDirtyRects.clear();
+        if (fromResizeEvent) composer_.frameRequested = true;
+    } else if (fromResizeEvent) {
+        // 从最小化恢复回原尺寸：保留完整布局与行高缓存，仅整窗重绘即可零抖动复原
+        composer_.dirtyPaint = true;
+        composer_.paintDirtyFull = true;
+        composer_.paintDirtyRects.clear();
+        composer_.frameRequested = true;
+    }
+}
+
 void View::markPaintDirtyRect(const Rect& windowDipRect) {
     if (windowDipRect.w <= 0.f || windowDipRect.h <= 0.f) return;
     composer_.dirtyPaint = true;
@@ -933,17 +971,35 @@ void View::tick() {
     ++scrollInputEpoch_;
     applyPendingTheme();
     runDueTimers();
-    windowSize_ = window_->size();
+    const Size polledSize = window_->size();
     dpi_ = window_->dpi();
-    const bool minimized = windowSize_.w <= 0.f || windowSize_.h <= 0.f;
-    if (minimized && !wasMinimized_) {
-        wasMinimized_ = true;
-        trimCaches(true);
-    } else if (!minimized) {
-        wasMinimized_ = false;
+    const bool minimized = (polledSize.w <= 0.f || polledSize.h <= 0.f) ||
+                           window_->windowState() == WindowState::Minimized;
+    if (minimized) {
+        if (!wasMinimized_) {
+            wasMinimized_ = true;
+            trimCaches(true);
+        }
+        // 最小化时跳过 compose/layout/paint，保留最小化前的完整布局与行高缓存，但继续按期调度定时器
+        composer_.frameRequested = false;
+        windowResizedThisFrame_ = false;
+        sameFrameSettleRequested_ = false;
+        const double due = nextTimerDueMs();
+        if (due >= 0.0) window_->requestFrameAt(std::max(0.0, (due - animationNowMs()) / 1000.0));
+        return;
     }
+    windowSize_ = polledSize;
+    if (wasMinimized_) {
+        wasMinimized_ = false;
+        // 从最小化恢复：抑制首帧隐式过渡并强制整窗重绘（最小化期已主动裁剪显存与缓存）
+        suppressTransitionsThisFrame_ = true;
+        composer_.dirtyPaint = true;
+        composer_.paintDirtyFull = true;
+        composer_.paintDirtyRects.clear();
+    }
+    syncWindowMetrics(windowSize_, false);
     // DPI 变化先更新文本度量与绘制目标，再按同一个窗口尺寸布局。
-    if (!minimized && surfaceDpi_ != dpi_) {
+    if (surfaceDpi_ != dpi_) {
         if (!applySurfaceSize()) {
             if (window_) window_->requestFrameAt(0.1);
             return;
@@ -958,8 +1014,17 @@ void View::tick() {
     const bool stageLayout = takeLayoutDirty();
     if (stageLayout) {
         layoutAll();
+        // 布局回调（如 VirtualList 尺寸变化贴底重测）请求同帧收敛时，在绘制前最多补跑有限趟局部重组与布局
+        constexpr int kMaxSameFrameSettlePasses = 4;
+        for (int settlePass = 0; settlePass < kMaxSameFrameSettlePasses && std::exchange(sameFrameSettleRequested_, false);
+             ++settlePass) {
+            if (!composer_.dirtyCompose && !composer_.dirtyLayout) break;
+            if (takeComposeDirty()) compose();
+            if (takeLayoutDirty()) layoutAll();
+        }
         if (mouse_.x >= 0.f && mouse_.y >= 0.f) updateHover(mouse_);
     }
+    sameFrameSettleRequested_ = false;
     suppressTransitionsThisFrame_ = false;
     windowResizedThisFrame_ = false;
     // 先协调树并完成卸载，再把布局阶段产生的通知交给应用。
@@ -989,7 +1054,7 @@ void View::tick() {
     bool presentOccluded = false;
     bool usedPartialPaint = false;
     std::vector<Rect> partialPaintRects;
-    if ((stagePaint || presentOccluded_) && !minimized) {
+    if (stagePaint || presentOccluded_) {
         bool needDraw = true;
         if (presentOccluded_) {
             // 遮挡态下先零开销探测是否仍被遮挡，避免每 100ms 空跑 paintAll
@@ -1093,10 +1158,6 @@ void View::tick() {
             lastPaintMs_ = animationNowMs();
             trimPending_ = true;
         }
-    } else if (stagePaint && minimized) {
-        // 最小化期间跳过绘制但保留全窗脏标记，恢复窗口后首帧立即完整重绘
-        composer_.dirtyPaint = true;
-        composer_.paintDirtyFull = true;
     }
 
     // 布局检查器：EL_DUMP_TREE=1 时把每个窗口的首帧节点树各写一份（10 §4）
@@ -1116,19 +1177,19 @@ void View::tick() {
         if (usedPartialPaint) {
             if (partialPaintRects.size() == 1) {
                 std::fprintf(stderr, "[f] win=%d compose=%d layout=%d paint=%d partial=%.0fx%.0f size=%.0fx%.0f\n",
-                             window_->id(), (int)stageCompose, (int)stageLayout, (int)(stagePaint && !minimized),
+                             window_->id(), (int)stageCompose, (int)stageLayout, (int)stagePaint,
                              partialPaintRects[0].w, partialPaintRects[0].h, windowSize_.w, windowSize_.h);
             } else {
                 double area = 0.0;
                 for (const Rect& pr : partialPaintRects) area += static_cast<double>(pr.w) * pr.h;
                 const double winArea = std::max(1.0, static_cast<double>(windowSize_.w) * windowSize_.h);
                 std::fprintf(stderr, "[f] win=%d compose=%d layout=%d paint=%d partial=%zu(%.1f%%) size=%.0fx%.0f\n",
-                             window_->id(), (int)stageCompose, (int)stageLayout, (int)(stagePaint && !minimized),
+                             window_->id(), (int)stageCompose, (int)stageLayout, (int)stagePaint,
                              partialPaintRects.size(), area * 100.0 / winArea, windowSize_.w, windowSize_.h);
             }
         } else {
             std::fprintf(stderr, "[f] win=%d compose=%d layout=%d paint=%d size=%.0fx%.0f\n", window_->id(),
-                         (int)stageCompose, (int)stageLayout, (int)(stagePaint && !minimized), windowSize_.w,
+                         (int)stageCompose, (int)stageLayout, (int)stagePaint, windowSize_.w,
                          windowSize_.h);
         }
         std::fflush(stderr);
@@ -1156,7 +1217,7 @@ void View::tick() {
             ++workStats_.frameRequests;
             window_->requestFrame();
         }
-    } else if (!presentOccluded && trimPending_ && !minimized && surface_) {
+    } else if (!presentOccluded && trimPending_ && surface_) {
         constexpr double kIdleTrimDelayMs = 3500.0;
         const double elapsed = animationNowMs() - lastPaintMs_;
         if (elapsed >= kIdleTrimDelayMs) {

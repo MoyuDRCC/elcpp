@@ -1143,10 +1143,7 @@ void View::onInput(const InputEvent& ev) {
         }
 
         case InputType::Resize:
-            windowSize_ = ev.size;
-            windowResizedThisFrame_ = true;
-            // 布局失效已包含重绘，交换链随绘制帧更新。
-            markLayoutDirty();
+            syncWindowMetrics(ev.size, true);
             break;
 
         case InputType::DpiChanged:

@@ -74,6 +74,7 @@ struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
     bool sticking = false;
     bool stickInitialized = false;
     bool initialStickSnapped = false;
+    uint8_t snapStickPasses = 0; // 视口尺寸变化收敛预算（最多覆盖同帧 4 趟收敛，绝不跨常规流式帧自续）
     bool stickChaseActive = false;
     bool stickFrameQueued = false;
     double stickLastStepMs = 0.0;
@@ -105,7 +106,6 @@ struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
     std::vector<std::pair<size_t, float>> layoutRows;
     State<float> offsetState;
     State<float> viewportHeight;
-    State<float> viewportWidth;
     State<uint64_t> measureRev;
     // 粘性分组头有序索引表（O(log K) 二分查找，避免十万行稀疏分组头 O(N) 回扫）
     std::vector<size_t> stickyIndices;
@@ -143,6 +143,7 @@ struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
         if (!stickToBottom) next = false;
         if (sticking == next) return;
         sticking = next;
+        if (!next) snapStickPasses = 0;
         lastNotifiedStickMax = -1.f;
         if (onStickChange) invokeCopy(onStickChange, next);
     }
@@ -234,10 +235,19 @@ void layoutMeasuredRow(const VisualBase& raw, Size size) {
 void layoutViewport(const VisualBase& raw, Size size) {
     const auto& visual = static_cast<const ViewportVisual&>(raw);
     auto& ctx = *visual.ctx;
-    const bool heightChanged = std::fabs(ctx.viewportHeight.peek() - size.h) > 0.5f;
-    const bool widthChanged = std::fabs(ctx.viewportWidth.peek() - size.w) > 0.5f;
+    // 最小化或容器折叠成 0 尺寸时直接丢弃测量，保护已有行高表与滚动锚点不被 0 宽污染
+    if (size.w <= 1.f || size.h <= 1.f) {
+        ctx.layoutRows.clear();
+        return;
+    }
+    const float prevW = ctx.lastViewportW;
+    const float prevH = ctx.viewportHeight.peek();
+    const bool heightChanged = std::fabs(prevH - size.h) > 0.5f;
+    const bool widthChanged = std::fabs(prevW - size.w) > 0.5f;
+    const bool hadValidViewport = prevW > 1.f && prevH > 1.f;
+    const bool viewportResized = hadValidViewport && (widthChanged || heightChanged);
     if (heightChanged) ctx.viewportHeight.set(size.h);
-    if (widthChanged) ctx.viewportWidth.set(size.w);
+    if (widthChanged) ctx.lastViewportW = size.w;
     ctx.viewport = ctx.viewportHeight.peek();
 
     // 所有已放置的行（含视口外预渲染行）都参与测量，一轮布局只补偿一次偏移。
@@ -260,15 +270,22 @@ void layoutViewport(const VisualBase& raw, Size size) {
     }
     ctx.layoutRows.clear();
 
-    if (heightsChanged) {
+    if (heightsChanged || viewportResized) {
+        constexpr uint8_t kResizeSnapBudget = 4;
+        const bool resizeStick = viewportResized && ctx.stickToBottom && ctx.sticking;
+        const bool snapNow = (ctx.snapStickPasses > 0) || resizeStick;
+        bool scrollAdjusted = false;
         if (ctx.smoothActive) {
             ctx.smoothStartOffset = std::max(0.f, ctx.smoothStartOffset + deltaAbove);
         } else if (ctx.sticking && ctx.smoothStick && !isReducedMotion() && !ctx.controlled &&
-                   ctx.initialStickSnapped) {
-            // 阻尼追底模式：不在此处硬跳至 maxScroll，交由下一拍平滑指数追随吸收高度增量
+                   ctx.initialStickSnapped && !snapNow) {
+            // 常规流式增长的阻尼追底模式：不在此处硬跳至 maxScroll，交由下一拍平滑指数追随吸收高度增量
             if (deltaAbove != 0.f) {
                 const float compensated = std::clamp(current + deltaAbove, 0.f, ctx.maxScroll());
-                if (std::fabs(compensated - current) > 0.5f) ctx.offsetState.set(compensated);
+                if (std::fabs(compensated - current) > 0.5f) {
+                    ctx.offsetState.set(compensated);
+                    scrollAdjusted = true;
+                }
             }
         } else {
             float target = current + deltaAbove;
@@ -278,10 +295,23 @@ void layoutViewport(const VisualBase& raw, Size size) {
             if (std::fabs(target - current) > 0.5f) {
                 if (ctx.controlled) ctx.scheduleControlledScroll(target);
                 else ctx.offsetState.set(target);
+                scrollAdjusted = true;
             }
         }
-        ctx.measureRev.touch();
+        if (heightsChanged) ctx.measureRev.touch();
+        // 仅在真正发生行高、视口高度或滚动偏移变化时请求绘制前同帧收敛；贴底直落预算仅由视口尺寸变化授予
+        const bool needSettle = !ctx.controlled && (heightsChanged || scrollAdjusted || heightChanged);
+        if (resizeStick && needSettle) {
+            ctx.stickChaseActive = false;
+            ctx.snapStickPasses = kResizeSnapBudget;
+        } else if (!needSettle) {
+            ctx.snapStickPasses = 0;
+        }
+        if (needSettle && (snapNow || viewportResized || std::fabs(deltaAbove) > 0.5f)) {
+            detail::requestSameFrameSettle();
+        }
     } else if (!heightChanged && !widthChanged) {
+        ctx.snapStickPasses = 0;
         ctx.anchorTargetIndex.reset();
     }
 }
@@ -392,10 +422,9 @@ VirtualListProps::Api makeApi(const std::shared_ptr<VirtualListCtx>& live) {
 }  // namespace
 
 void VirtualList(const VirtualListProps& props, Modifier m) {
-    // 槽位顺序固定：偏移、视口高、视口宽、测量版本号
+    // 槽位顺序固定：偏移、视口高、测量版本号
     auto offset = UseState<float>(0.f);
     auto viewportHeight = UseState<float>(0.f);
-    auto viewportWidth = UseState<float>(0.f);
     auto measureRev = UseState<uint64_t>(0u);
     (void)measureRev.get();
 
@@ -410,7 +439,6 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
     ctx.itemSize = props.itemSize > 0.f ? props.itemSize : Tok::number(Tk::kTableRowHeight);
     ctx.gap = std::max(0.f, props.gap);
     ctx.viewport = std::max(0.f, viewportHeight.get());
-    const float curViewportW = std::max(0.f, viewportWidth.get());
     ctx.controlled = controlled;
     ctx.variableHeight = props.variableHeight;
     ctx.stickToBottom = props.stickToBottom;
@@ -423,12 +451,12 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
     ctx.onStickChange = props.onStickChange;
     ctx.offsetState = offset;
     ctx.viewportHeight = viewportHeight;
-    ctx.viewportWidth = viewportWidth;
     ctx.measureRev = measureRev;
 
     if (ctx.count == 0) {
         ctx.initialStickSnapped = false;
         ctx.stickChaseActive = false;
+        ctx.snapStickPasses = 0;
     }
     if (props.stickToBottom && !ctx.stickInitialized) {
         ctx.stickInitialized = true;
@@ -437,9 +465,8 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
         ctx.sticking = false;
     }
 
-    const uint32_t ownSlots[4] = { offset.slotIndex(), viewportHeight.slotIndex(),
-                                   viewportWidth.slotIndex(), measureRev.slotIndex() };
-    const bool internalOnly = el::detail::isRecomposeOnlyFromSlots(ownSlots, 4);
+    const uint32_t ownSlots[3] = { offset.slotIndex(), viewportHeight.slotIndex(), measureRev.slotIndex() };
+    const bool internalOnly = el::detail::isRecomposeOnlyFromSlots(ownSlots, 3);
     const bool versionMatched = (props.dataVersion != 0 && props.dataVersion == ctx.lastDataVersion);
     // 纯内部滚动/测量重组或显式 dataVersion 未变时，信任底层数据键序列未变，跳过 O(N) 扫描
     const bool trustDataUnchanged = (props.dataVersion != 0) ? versionMatched : internalOnly;
@@ -503,27 +530,8 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
         props.stickToBottom) {
         ctx.setStickingInternal(ctx.maxScroll() - props.offset <= ctx.stickThreshold);
     }
-    if (ctx.variableHeight) {
-        // 视口宽度明显变化（如窗口缩放）时，保留顶行阅读锚点后重置估算行高以便重新收敛
-        if (ctx.lastViewportW > 1.f && curViewportW > 1.f && std::fabs(curViewportW - ctx.lastViewportW) > 1.f) {
-            const float prevScroll = controlled ? props.offset : offset.peek();
-            const size_t anchorIdx = (ctx.count > 0 && prevScroll > 0.f) ? ctx.heights.findIndexAt(prevScroll) : 0u;
-            const float anchorRatio =
-                (ctx.count > 0 && ctx.heights.heightOf(anchorIdx) > 1.f)
-                    ? std::clamp((prevScroll - ctx.heights.offsetOf(anchorIdx)) / ctx.heights.heightOf(anchorIdx),
-                                 0.f, 1.f)
-                    : 0.f;
-            ctx.heights.resetAll(ctx.itemSize, ctx.gap, ctx.estimatedHeight);
-            if (ctx.count > 0 && prevScroll > 0.f && !(ctx.stickToBottom && ctx.sticking)) {
-                const float anchoredScroll =
-                    std::clamp(ctx.heights.offsetOf(anchorIdx) + anchorRatio * ctx.heights.heightOf(anchorIdx),
-                               0.f, ctx.maxScroll());
-                if (controlled) ctx.scheduleControlledScroll(anchoredScroll);
-                else offset.mutate() = anchoredScroll;
-            }
-        }
-    }
-    ctx.lastViewportW = curViewportW;
+    // 宽度变化时不再清空全表实测行高（resetAll 会导致估算跳变与视口上窜），
+    // 改为保留旧实测值作热初值，由可见行在同帧布局收敛中按新宽度原地平滑更新。
     if (ctx.anchorTargetIndex && *ctx.anchorTargetIndex >= ctx.count) ctx.anchorTargetIndex.reset();
     if (ctx.smoothTargetIndex && *ctx.smoothTargetIndex >= ctx.count) ctx.smoothTargetIndex.reset();
 
@@ -577,8 +585,11 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
             ctx.scheduleControlledScroll(rawScroll);
         }
     } else if (ctx.stickToBottom && ctx.sticking) {
-        // 贴底锚定：首屏瞬间落位；后续高度增长时按 smoothStick 选择指数阻尼追随或直接追底
-        const bool useDamped = ctx.smoothStick && !isReducedMotion() && !controlled && ctx.initialStickSnapped;
+        // 贴底锚定：首屏或视口缩放收敛期瞬间落位；常规流式增长按 smoothStick 选择指数阻尼追随
+        const bool snapForResize = ctx.snapStickPasses > 0;
+        if (snapForResize) --ctx.snapStickPasses;
+        const bool useDamped =
+            ctx.smoothStick && !isReducedMotion() && !controlled && ctx.initialStickSnapped && !snapForResize;
         if (!useDamped) {
             ctx.stickChaseActive = false;
             if (!controlled) {

@@ -39,6 +39,8 @@ public:
         if (!n.uncounted()) ++workStats_.nodesCreated;
     }
     void suppressTransitionsForNextFrame() { suppressTransitionsThisFrame_ = true; }
+    // 布局期请求在当前帧绘制前同步追加一次重组与布局收敛，消除尺寸变化后的 1 帧错位
+    void requestSameFrameSettle() { sameFrameSettleRequested_ = true; }
 
     // ---- 本窗口的服务 ----
     ComposerImpl& composer() { return composer_; }
@@ -192,6 +194,7 @@ private:
     void layoutOverlays();        // 独立更新覆盖层定位与绝对坐标（滚动/锚点变化时实时跟随）
     void layoutOverlaysInPass();  // 处于 LayoutPassScope 内部的覆盖层定位（由 layoutAll / layoutOverlays 共享）
     bool applySurfaceSize();   // 按当前窗口尺寸/DPI 调整绘制目标
+    void syncWindowMetrics(Size sz, bool fromResizeEvent); // 统一同步窗口有效尺寸与最大化态变化
     void paintAll(Canvas& c, const Rect* partialDip = nullptr);
     void paintPartialPasses(Canvas& c, const std::vector<Rect>& passes);
     void computeAbs(Node& n, Point origin);
@@ -319,6 +322,9 @@ private:
     bool firstFrameNotified_ = false;  // 首帧呈现已通知窗口解除防闪遮罩
     bool suppressTransitionsThisFrame_ = false; // 单帧抑制节点隐式过渡
     bool windowResizedThisFrame_ = false;       // 窗口缩放当帧跳过 FLIP 避免整体滞后
+    Size lastNonMinWindowSize_{};               // 最近一次非最小化窗口尺寸（区分最小化复原与真实缩放）
+    bool lastWindowMaximized_ = false;          // 最近一次已组合的最大化状态（边沿变化触发重组刷新标题栏）
+    bool sameFrameSettleRequested_ = false;     // 布局回调请求本帧绘制前追加一次同步收敛
 };
 
 // ---- 当前视图：UI 线程唯一真值 ----

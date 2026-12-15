@@ -740,6 +740,7 @@ el::Point Win32Platform::clientDip(elc::WindowContext& ctx, LPARAM lp) const {
 }
 
 el::Size Win32Platform::clientSizeDip(elc::WindowContext& ctx) const {
+    if (!ctx.hwnd || IsIconic(ctx.hwnd)) return { 0.f, 0.f };
     RECT rc{};
     GetClientRect(ctx.hwnd, &rc);
     const float s = static_cast<float>(GetDpiForWindow(ctx.hwnd)) / 96.f;

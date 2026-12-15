@@ -694,6 +694,10 @@ void detail::postAfterLayout(std::function<void()> fn) {
     currentView().postAfterLayout(std::move(fn));
 }
 
+void detail::requestSameFrameSettle() {
+    if (View* v = currentViewOrNull()) v->requestSameFrameSettle();
+}
+
 TextShaper& shaper() {
     EL_ASSERT(detail::currentViewOrNull() != nullptr);
     return detail::currentView().surface().shaper();

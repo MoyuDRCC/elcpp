@@ -267,6 +267,8 @@ FrameWorkStats currentFrameWorkStats();
 // 注册进程级可回收内存缓存钩子（由窗口空闲/切会话/最小化裁剪统一回调）
 namespace detail {
 void postAfterLayout(std::function<void()> fn);
+// 布局回调请求在当前帧绘制前追加一次同步收敛（如 VirtualList 尺寸变化贴底重测）
+void requestSameFrameSettle();
 void registerMemoryTrimHook(void (*fn)(bool aggressive));
 // 诊断用：返回跨帧保留节点 Node 的静态字节占用
 size_t nodeByteSize();

@@ -598,6 +598,11 @@ void WinWindow::beginWindowDrag() {
 }
 
 void WinWindow::refreshClientSize() {
+    // 自定义标题栏窗口最小化时 GetClientRect 会返回 160×28 图标栏尺寸，归一为 0×0 防止污染布局与滚动锚点
+    if (!hwnd_ || IsIconic(hwnd_)) {
+        sizeDip_ = { 0.f, 0.f };
+        return;
+    }
     RECT client{};
     GetClientRect(hwnd_, &client);
     const float s = scale();
