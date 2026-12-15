@@ -36,6 +36,8 @@ enum NodeFlag : uint32_t {
     kNodeHasSemantics       = 1u << 18,
     kNodeVisible            = 1u << 19,
     kNodeUncounted          = 1u << 20,
+    kNodeUsesBackdrop       = 1u << 21,
+    kNodeBackdropProbed     = 1u << 22,
 };
 
 inline constexpr uint32_t kDefaultNodeFlags = kNodeHitTestable | kNodeAutoCaretBlink | kNodeFocusVisible |
@@ -238,6 +240,8 @@ struct Node {
     bool hasSemantics() const { return hasFlag(kNodeHasSemantics); }
     bool visible() const { return hasFlag(kNodeVisible); }
     bool uncounted() const { return hasFlag(kNodeUncounted); }
+    bool usesBackdrop() const { return hasFlag(kNodeUsesBackdrop); }
+    bool backdropProbed() const { return hasFlag(kNodeBackdropProbed); }
 
     bool hasEvent() const { return ext && static_cast<bool>(ext->onEvent); }
     ScrollExt* scrollExt() { return ext ? ext->scroll.get() : nullptr; }

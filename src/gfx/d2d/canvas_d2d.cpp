@@ -305,6 +305,9 @@ public:
     void drawShadow(const Rect& r, float radius, float blur, float spread, float offsetY, Color color,
                     bool opaqueCaster = false) override;
     void fillBackdropBlur(const Rect& r, float radius, float blurSigma, float saturate, Color tint) override;
+    bool beginBackdropScope(const Rect& worldDipBounds, float blurMarginDip = 56.f) override;
+    bool endBackdropScope() override;
+    bool takeBackdropBlurUsed() override { return std::exchange(backdropBlurUsed_, false); }
     void punchHole(const Rect& r, const Corners& radii, float opacity = 1.f) override;
 
     void drawImage(const ImageRef& img, const Rect& dst, const Rect& src, float opacity) override;
@@ -325,6 +328,7 @@ public:
         frameClipDip_ = clipDip;
         hasFrameClip_ = !clipDip.empty();
         activeHoles_.clear();
+        activeBackdrops_.clear();
     }
     void setCompositionPunchEnabled(bool enabled) { compositionPunchEnabled_ = enabled; }
     // 切换目标位图或 DPI 时仅刷新目标绑定资源，保留工厂级几何与已编译矢量图标缓存
@@ -363,6 +367,7 @@ private:
     ComPtr<ID2D1PathGeometry> widenGeometry(ID2D1Geometry* base, float width) const;
     ComPtr<ID2D1PathGeometry> roundRectPath(const D2D1_RECT_F& r, const Corners& radii) const;
     ID2D1Layer* acquireSwLayer();
+    bool ensureBackdropBitmap(UINT32 copyW, UINT32 copyH, ID2D1Bitmap* targetBmp, FLOAT bmpDpiX, FLOAT bmpDpiY);
 
     ComPtr<ID2D1RenderTarget> dc_;
     ComPtr<ID2D1DeviceContext> dc11_;         // 硬件 D2D 1.1 上下文可用时走零分配内部层池
@@ -378,6 +383,7 @@ private:
     size_t layerDepth_ = 0;                         // 活动 D2D 离屏图层深度（圆角裁剪/透明度层内禁止 ClearType）
     bool compositionPunchEnabled_ = false;          // 预乘 DComp 层级模式下允许 punchHole 清零 Alpha
     std::vector<Rect> activeHoles_;                 // 本帧已挖洞区域（窗口空间 DIP），文字与之相交时自动切灰度抗锯齿
+    std::vector<Rect> activeBackdrops_;             // 本帧已绘毛玻璃区域（窗口空间 DIP），其上文字统一灰度抗锯齿避免落地字重跳变
 
     std::list<BrushEntry> brushes_;  // 头为最近使用
     std::unordered_map<BrushKey, std::list<BrushEntry>::iterator, BrushKeyHash> brushIndex_;
@@ -400,6 +406,15 @@ private:
     ComPtr<ID2D1Bitmap1> backdropBmp_;
     UINT32 backdropW_ = 0;
     UINT32 backdropH_ = 0;
+    bool backdropScopeActive_ = false;
+    bool backdropScopeConsumed_ = false;
+    bool backdropBlurUsed_ = false;
+    int backdropPxL_ = 0;
+    int backdropPxT_ = 0;
+    int backdropPxR_ = 0;
+    int backdropPxB_ = 0;
+    float backdropScaleX_ = 1.f;
+    float backdropScaleY_ = 1.f;
     ComPtr<ID2D1Effect> cropEffect_;
     ComPtr<ID2D1Effect> blurEffect_;
     ComPtr<ID2D1Effect> satEffect_;
@@ -566,6 +581,10 @@ void CanvasD2D::resetState() {
     dc_->SetTransform(D2D1::IdentityMatrix());
     hasFrameClip_ = false;
     activeHoles_.clear();
+    activeBackdrops_.clear();
+    backdropScopeActive_ = false;
+    backdropScopeConsumed_ = false;
+    backdropBlurUsed_ = false;
 }
 
 // ---- 像素对齐与缓存 ----
@@ -1071,58 +1090,8 @@ void CanvasD2D::fillEllipse(const Rect& r, Color color) {
     dc_->FillEllipse(ellipse, brush(color, 1.f));
 }
 
-void CanvasD2D::fillBackdropBlur(const Rect& r, float radius, float blurSigma, float saturate, Color tint) {
-    if (r.w <= 0.f || r.h <= 0.f) return;
-    if (!dc11_ || blurSigma <= 0.5f || layerDepth_ > 0) {
-        // 透明度动画离屏层内无法 Flush 拷贝主背板：轻微提浓磨砂底色，避免淡入瞬间锐利底字透出后骤然变糊
-        Color fallbackTint = tint;
-        if (layerDepth_ > 0 && blurSigma > 0.5f && tint.a() > 0u && tint.a() < 255u) {
-            const float ta = static_cast<float>(tint.a()) / 255.f;
-            fallbackTint = tint.withAlpha(std::clamp(ta + (1.f - ta) * 0.65f, ta, 0.94f));
-        }
-        fillRoundRect(r, radius, fallbackTint);
-        return;
-    }
-
-    ComPtr<ID2D1Image> targetImg;
-    dc11_->GetTarget(&targetImg);
-    ComPtr<ID2D1Bitmap> targetBmp;
-    if (!targetImg || FAILED(targetImg.As(&targetBmp)) || !targetBmp) {
-        fillRoundRect(r, radius, tint);
-        return;
-    }
-
-    // 计算当前世界变换下目标区域的物理像素包围盒并外扩模糊边缘
-    const Mat3x2& m = transform_.back();
-    const Point p0 = m.transformPoint({ r.x, r.y });
-    const Point p1 = m.transformPoint({ r.right(), r.y });
-    const Point p2 = m.transformPoint({ r.right(), r.bottom() });
-    const Point p3 = m.transformPoint({ r.x, r.bottom() });
-    const float dipL = std::min({ p0.x, p1.x, p2.x, p3.x });
-    const float dipT = std::min({ p0.y, p1.y, p2.y, p3.y });
-    const float dipR = std::max({ p0.x, p1.x, p2.x, p3.x });
-    const float dipB = std::max({ p0.y, p1.y, p2.y, p3.y });
-
-    const D2D1_SIZE_U targetPx = targetBmp->GetPixelSize();
-    FLOAT bmpDpiX = 96.f * scale_;
-    FLOAT bmpDpiY = 96.f * scale_;
-    targetBmp->GetDpi(&bmpDpiX, &bmpDpiY);
-    const float bmpScaleX = (bmpDpiX > 0.f) ? (bmpDpiX / 96.f) : scale_;
-    const float bmpScaleY = (bmpDpiY > 0.f) ? (bmpDpiY / 96.f) : scale_;
-
-    const int marginPxX = static_cast<int>(std::ceil(blurSigma * 3.f * bmpScaleX));
-    const int marginPxY = static_cast<int>(std::ceil(blurSigma * 3.f * bmpScaleY));
-    const int pxL = std::clamp(static_cast<int>(std::floor(dipL * bmpScaleX)) - marginPxX, 0, static_cast<int>(targetPx.width));
-    const int pxT = std::clamp(static_cast<int>(std::floor(dipT * bmpScaleY)) - marginPxY, 0, static_cast<int>(targetPx.height));
-    const int pxR = std::clamp(static_cast<int>(std::ceil(dipR * bmpScaleX)) + marginPxX, 0, static_cast<int>(targetPx.width));
-    const int pxB = std::clamp(static_cast<int>(std::ceil(dipB * bmpScaleY)) + marginPxY, 0, static_cast<int>(targetPx.height));
-    const UINT32 copyW = (pxR > pxL) ? static_cast<UINT32>(pxR - pxL) : 0u;
-    const UINT32 copyH = (pxB > pxT) ? static_cast<UINT32>(pxB - pxT) : 0u;
-    if (copyW == 0u || copyH == 0u) {
-        fillRoundRect(r, radius, tint);
-        return;
-    }
-
+bool CanvasD2D::ensureBackdropBitmap(UINT32 copyW, UINT32 copyH, ID2D1Bitmap* targetBmp, FLOAT bmpDpiX, FLOAT bmpDpiY) {
+    if (!dc11_ || !targetBmp || copyW == 0u || copyH == 0u) return false;
     const bool needShrink = backdropBmp_ &&
                             ((backdropW_ > copyW * 2u && backdropW_ > 512u) ||
                              (backdropH_ > copyH * 2u && backdropH_ > 512u));
@@ -1135,28 +1104,166 @@ void CanvasD2D::fillBackdropBlur(const Rect& r, float radius, float blurSigma, f
         const D2D1_BITMAP_PROPERTIES1 bp = D2D1::BitmapProperties1(
             D2D1_BITMAP_OPTIONS_NONE, targetBmp->GetPixelFormat(), bmpDpiX, bmpDpiY);
         if (FAILED(dc11_->CreateBitmap(D2D1::SizeU(allocW, allocH), nullptr, 0, &bp, &backdropBmp_)) || !backdropBmp_) {
-            fillRoundRect(r, radius, tint);
-            return;
+            return false;
         }
         backdropW_ = allocW;
         backdropH_ = allocH;
     }
+    return true;
+}
 
-    // 必须先冲洗当前 D2D 批处理命令，使 targetBmp 包含本帧已绘制的背景内容后再拷贝
-    if (FAILED(dc11_->Flush())) {
-        fillRoundRect(r, radius, tint);
-        return;
-    }
+bool CanvasD2D::beginBackdropScope(const Rect& worldDipBounds, float blurMarginDip) {
+    if (!dc11_ || layerDepth_ > 0 || backdropScopeActive_ || worldDipBounds.empty()) return false;
+    ComPtr<ID2D1Image> targetImg;
+    dc11_->GetTarget(&targetImg);
+    ComPtr<ID2D1Bitmap> targetBmp;
+    if (!targetImg || FAILED(targetImg.As(&targetBmp)) || !targetBmp) return false;
+
+    const D2D1_SIZE_U targetPx = targetBmp->GetPixelSize();
+    FLOAT bmpDpiX = 96.f * scale_;
+    FLOAT bmpDpiY = 96.f * scale_;
+    targetBmp->GetDpi(&bmpDpiX, &bmpDpiY);
+    const float bmpScaleX = (bmpDpiX > 0.f) ? (bmpDpiX / 96.f) : scale_;
+    const float bmpScaleY = (bmpDpiY > 0.f) ? (bmpDpiY / 96.f) : scale_;
+
+    const float marginDip = std::max(0.f, blurMarginDip);
+    const int marginPxX = static_cast<int>(std::ceil(marginDip * bmpScaleX));
+    const int marginPxY = static_cast<int>(std::ceil(marginDip * bmpScaleY));
+    const int pxL = std::clamp(static_cast<int>(std::floor(worldDipBounds.x * bmpScaleX)) - marginPxX, 0, static_cast<int>(targetPx.width));
+    const int pxT = std::clamp(static_cast<int>(std::floor(worldDipBounds.y * bmpScaleY)) - marginPxY, 0, static_cast<int>(targetPx.height));
+    const int pxR = std::clamp(static_cast<int>(std::ceil(worldDipBounds.right() * bmpScaleX)) + marginPxX, 0, static_cast<int>(targetPx.width));
+    const int pxB = std::clamp(static_cast<int>(std::ceil(worldDipBounds.bottom() * bmpScaleY)) + marginPxY, 0, static_cast<int>(targetPx.height));
+    const UINT32 copyW = (pxR > pxL) ? static_cast<UINT32>(pxR - pxL) : 0u;
+    const UINT32 copyH = (pxB > pxT) ? static_cast<UINT32>(pxB - pxT) : 0u;
+    if (!ensureBackdropBitmap(copyW, copyH, targetBmp.Get(), bmpDpiX, bmpDpiY)) return false;
+
+    if (FAILED(dc11_->Flush())) return false;
     const D2D1_POINT_2U dstPt = D2D1::Point2U(0, 0);
     const D2D1_RECT_U srcRc = D2D1::RectU(static_cast<UINT32>(pxL), static_cast<UINT32>(pxT),
                                           static_cast<UINT32>(pxR), static_cast<UINT32>(pxB));
-    if (FAILED(backdropBmp_->CopyFromBitmap(&dstPt, targetBmp.Get(), &srcRc))) {
+    if (FAILED(backdropBmp_->CopyFromBitmap(&dstPt, targetBmp.Get(), &srcRc))) return false;
+
+    backdropScopeActive_ = true;
+    backdropScopeConsumed_ = false;
+    backdropPxL_ = pxL;
+    backdropPxT_ = pxT;
+    backdropPxR_ = pxR;
+    backdropPxB_ = pxB;
+    backdropScaleX_ = bmpScaleX;
+    backdropScaleY_ = bmpScaleY;
+    return true;
+}
+
+bool CanvasD2D::endBackdropScope() {
+    backdropScopeActive_ = false;
+    return std::exchange(backdropScopeConsumed_, false);
+}
+
+void CanvasD2D::fillBackdropBlur(const Rect& r, float radius, float blurSigma, float saturate, Color tint) {
+    if (r.w <= 0.f || r.h <= 0.f) return;
+    if (blurSigma <= 0.5f) {
         fillRoundRect(r, radius, tint);
         return;
     }
+    backdropBlurUsed_ = true;
+    if (backdropScopeActive_) backdropScopeConsumed_ = true;
 
-    // 先按本次实际拷贝的 DIP 矩形裁剪，防止高斯模糊采样超出有效区域并读入历史显存残影
-    const D2D1_RECT_F srcDip = D2D1::RectF(0.f, 0.f, static_cast<float>(copyW) / bmpScaleX, static_cast<float>(copyH) / bmpScaleY);
+    // 计算当前世界变换下目标区域的逻辑包围盒，并登记毛玻璃区供内部文字保持一致灰度抗锯齿
+    const Mat3x2& m = transform_.back();
+    const Point p0 = m.transformPoint({ r.x, r.y });
+    const Point p1 = m.transformPoint({ r.right(), r.y });
+    const Point p2 = m.transformPoint({ r.right(), r.bottom() });
+    const Point p3 = m.transformPoint({ r.x, r.bottom() });
+    const float dipL = std::min({ p0.x, p1.x, p2.x, p3.x });
+    const float dipT = std::min({ p0.y, p1.y, p2.y, p3.y });
+    const float dipR = std::max({ p0.x, p1.x, p2.x, p3.x });
+    const float dipB = std::max({ p0.y, p1.y, p2.y, p3.y });
+    if (dipR > dipL && dipB > dipT) {
+        activeBackdrops_.push_back(Rect{ dipL, dipT, dipR - dipL, dipB - dipT });
+    }
+
+    const bool useSnapshot = backdropScopeActive_ && backdropBmp_ && dc11_;
+    if (!dc11_ || (!useSnapshot && layerDepth_ > 0)) {
+        // 无预捕获快照且位于离屏层内无法 Flush 拷贝主背板：轻微提浓磨砂底色回退
+        Color fallbackTint = tint;
+        if (layerDepth_ > 0 && tint.a() > 0u && tint.a() < 255u) {
+            const float ta = static_cast<float>(tint.a()) / 255.f;
+            fallbackTint = tint.withAlpha(std::clamp(ta + (1.f - ta) * 0.65f, ta, 0.94f));
+        }
+        fillRoundRect(r, radius, fallbackTint);
+        return;
+    }
+
+    int drawPxL = 0;
+    int drawPxT = 0;
+    float bmpScaleX = scale_;
+    float bmpScaleY = scale_;
+    D2D1_RECT_F srcDip{};
+
+    if (useSnapshot) {
+        bmpScaleX = backdropScaleX_;
+        bmpScaleY = backdropScaleY_;
+        const int marginPxX = static_cast<int>(std::ceil(blurSigma * 3.f * bmpScaleX));
+        const int marginPxY = static_cast<int>(std::ceil(blurSigma * 3.f * bmpScaleY));
+        const int reqL = std::clamp(static_cast<int>(std::floor(dipL * bmpScaleX)) - marginPxX, backdropPxL_, backdropPxR_);
+        const int reqT = std::clamp(static_cast<int>(std::floor(dipT * bmpScaleY)) - marginPxY, backdropPxT_, backdropPxB_);
+        const int reqR = std::clamp(static_cast<int>(std::ceil(dipR * bmpScaleX)) + marginPxX, backdropPxL_, backdropPxR_);
+        const int reqB = std::clamp(static_cast<int>(std::ceil(dipB * bmpScaleY)) + marginPxY, backdropPxT_, backdropPxB_);
+        if (reqR <= reqL || reqB <= reqT) {
+            fillRoundRect(r, radius, tint);
+            return;
+        }
+        drawPxL = reqL;
+        drawPxT = reqT;
+        srcDip = D2D1::RectF(static_cast<float>(reqL - backdropPxL_) / bmpScaleX,
+                             static_cast<float>(reqT - backdropPxT_) / bmpScaleY,
+                             static_cast<float>(reqR - backdropPxL_) / bmpScaleX,
+                             static_cast<float>(reqB - backdropPxT_) / bmpScaleY);
+    } else {
+        ComPtr<ID2D1Image> targetImg;
+        dc11_->GetTarget(&targetImg);
+        ComPtr<ID2D1Bitmap> targetBmp;
+        if (!targetImg || FAILED(targetImg.As(&targetBmp)) || !targetBmp) {
+            fillRoundRect(r, radius, tint);
+            return;
+        }
+        const D2D1_SIZE_U targetPx = targetBmp->GetPixelSize();
+        FLOAT bmpDpiX = 96.f * scale_;
+        FLOAT bmpDpiY = 96.f * scale_;
+        targetBmp->GetDpi(&bmpDpiX, &bmpDpiY);
+        bmpScaleX = (bmpDpiX > 0.f) ? (bmpDpiX / 96.f) : scale_;
+        bmpScaleY = (bmpDpiY > 0.f) ? (bmpDpiY / 96.f) : scale_;
+
+        const int marginPxX = static_cast<int>(std::ceil(blurSigma * 3.f * bmpScaleX));
+        const int marginPxY = static_cast<int>(std::ceil(blurSigma * 3.f * bmpScaleY));
+        const int pxL = std::clamp(static_cast<int>(std::floor(dipL * bmpScaleX)) - marginPxX, 0, static_cast<int>(targetPx.width));
+        const int pxT = std::clamp(static_cast<int>(std::floor(dipT * bmpScaleY)) - marginPxY, 0, static_cast<int>(targetPx.height));
+        const int pxR = std::clamp(static_cast<int>(std::ceil(dipR * bmpScaleX)) + marginPxX, 0, static_cast<int>(targetPx.width));
+        const int pxB = std::clamp(static_cast<int>(std::ceil(dipB * bmpScaleY)) + marginPxY, 0, static_cast<int>(targetPx.height));
+        const UINT32 copyW = (pxR > pxL) ? static_cast<UINT32>(pxR - pxL) : 0u;
+        const UINT32 copyH = (pxB > pxT) ? static_cast<UINT32>(pxB - pxT) : 0u;
+        if (!ensureBackdropBitmap(copyW, copyH, targetBmp.Get(), bmpDpiX, bmpDpiY)) {
+            fillRoundRect(r, radius, tint);
+            return;
+        }
+        // 必须先冲洗当前 D2D 批处理命令，使 targetBmp 包含本帧已绘制的背景内容后再拷贝
+        if (FAILED(dc11_->Flush())) {
+            fillRoundRect(r, radius, tint);
+            return;
+        }
+        const D2D1_POINT_2U dstPt = D2D1::Point2U(0, 0);
+        const D2D1_RECT_U srcRc = D2D1::RectU(static_cast<UINT32>(pxL), static_cast<UINT32>(pxT),
+                                              static_cast<UINT32>(pxR), static_cast<UINT32>(pxB));
+        if (FAILED(backdropBmp_->CopyFromBitmap(&dstPt, targetBmp.Get(), &srcRc))) {
+            fillRoundRect(r, radius, tint);
+            return;
+        }
+        drawPxL = pxL;
+        drawPxT = pxT;
+        srcDip = D2D1::RectF(0.f, 0.f, static_cast<float>(copyW) / bmpScaleX, static_cast<float>(copyH) / bmpScaleY);
+    }
+
+    // 先按本次实际采样矩形裁剪，防止高斯模糊采样超出有效区域并读入历史显存残影
     if (!cropEffect_) {
         dc11_->CreateEffect(CLSID_D2D1Crop, &cropEffect_);
     }
@@ -1198,7 +1305,7 @@ void CanvasD2D::fillBackdropBlur(const Rect& r, float radius, float blurSigma, f
     pushRoundRectClip(r, Corners(radius));
     const Mat3x2 prev = transform_.back();
     dc_->SetTransform(D2D1::Matrix3x2F::Identity());
-    const D2D1_POINT_2F drawPos = D2D1::Point2F(static_cast<float>(pxL) / bmpScaleX, static_cast<float>(pxT) / bmpScaleY);
+    const D2D1_POINT_2F drawPos = D2D1::Point2F(static_cast<float>(drawPxL) / bmpScaleX, static_cast<float>(drawPxT) / bmpScaleY);
     dc11_->DrawImage(outImg, &drawPos, &srcDip, D2D1_INTERPOLATION_MODE_LINEAR, D2D1_COMPOSITE_MODE_SOURCE_OVER);
     dc_->SetTransform(toMatrix(prev));
     if (tint.a() > 0) fillRect(r, tint);
@@ -1450,8 +1557,8 @@ void CanvasD2D::drawText(const TextLayout& layout, const Point& pos, Color color
     // 亮色 ClearType、暗色灰度由主题决定（03 §8）；
     // 处于 D2D 离屏图层（圆角裁剪或透明度层）内，或文字落在本帧 punchHole 挖洞区上方时，
     // 目标表面含透明/半透明像素，ClearType 子像素混合会白化发虚，仅对该局部切换灰度抗锯齿。
-    bool overHole = false;
-    if (!activeHoles_.empty()) {
+    bool overTransparentSurface = false;
+    if (!activeHoles_.empty() || !activeBackdrops_.empty()) {
         const Mat3x2& m = transform_.back();
         const Point p0 = m.transformPoint(pos);
         const Point p1 = m.transformPoint(Point{ pos.x + layout.width(), pos.y + layout.height() });
@@ -1459,19 +1566,29 @@ void CanvasD2D::drawText(const TextLayout& layout, const Point& pos, Color color
                        std::max(1.f, std::fabs(p1.x - p0.x)), std::max(1.f, std::fabs(p1.y - p0.y)) };
         for (const Rect& hole : activeHoles_) {
             if (!tb.intersect(hole).empty()) {
-                overHole = true;
+                overTransparentSurface = true;
                 break;
             }
         }
+        if (!overTransparentSurface) {
+            for (const Rect& bd : activeBackdrops_) {
+                if (!tb.intersect(bd).empty()) {
+                    overTransparentSurface = true;
+                    break;
+                }
+            }
+        }
     }
-    const bool useGrayscale = grayscaleText_ || layerDepth_ > 0 || overHole;
+    const bool idXf = identityTransform();
+    const bool useGrayscale = grayscaleText_ || layerDepth_ > 0 || overTransparentSurface || !idXf;
     dc_->SetTextAntialiasMode(useGrayscale ? D2D1_TEXT_ANTIALIAS_MODE_GRAYSCALE
                                            : D2D1_TEXT_ANTIALIAS_MODE_CLEARTYPE);
-    // 基线对齐到物理像素，避免整行文字发虚（11 §7）；开启彩色 Emoji 支持
-    const float x = identityTransform() ? std::round(pos.x * scale_) / scale_ : pos.x;
-    const float y = identityTransform() ? std::round(pos.y * scale_) / scale_ : pos.y;
-    dc_->DrawTextLayout(D2D1::Point2F(x, y), text.native(), brush(color, 1.f),
-                        D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT);
+    // 静止恒等变换下基线对齐物理像素避免发虚；缩放/平移动画期间关闭像素吸附，消除逐行跳格抖动
+    const float x = idXf ? std::round(pos.x * scale_) / scale_ : pos.x;
+    const float y = idXf ? std::round(pos.y * scale_) / scale_ : pos.y;
+    D2D1_DRAW_TEXT_OPTIONS textOpts = D2D1_DRAW_TEXT_OPTIONS_ENABLE_COLOR_FONT;
+    if (!idXf) textOpts |= D2D1_DRAW_TEXT_OPTIONS_NO_SNAP;
+    dc_->DrawTextLayout(D2D1::Point2F(x, y), text.native(), brush(color, 1.f), textOpts);
 }
 
 void CanvasD2D::drawDuotoneSvg(const SvgRef& svg, const Rect& dst, Color color) {
@@ -1653,9 +1770,14 @@ void CanvasD2D::rebindTarget(ID2D1RenderTarget* target, float dpi) {
     shadowTiles_.clear();
     shadowMasks_.clear();
     hasFrameClip_ = false;
+    activeHoles_.clear();
+    activeBackdrops_.clear();
     backdropBmp_.Reset();
     backdropW_ = 0;
     backdropH_ = 0;
+    backdropScopeActive_ = false;
+    backdropScopeConsumed_ = false;
+    backdropBlurUsed_ = false;
     cropEffect_.Reset();
     blurEffect_.Reset();
     satEffect_.Reset();

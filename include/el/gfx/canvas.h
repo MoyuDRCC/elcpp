@@ -90,6 +90,16 @@ public:
         (void)saturate;
         fillRoundRect(r, radius, tint);
     }
+    // 在压入透明度离屏层或绘制投影前预捕获主背板区域快照，使透明动画层内的 fillBackdropBlur 也能渲染连续真毛玻璃
+    virtual bool beginBackdropScope(const Rect& worldDipBounds, float blurMarginDip = 56.f) {
+        (void)worldDipBounds;
+        (void)blurMarginDip;
+        return false;
+    }
+    // 结束背板快照作用域，返回作用域内是否实际调用过 fillBackdropBlur
+    virtual bool endBackdropScope() { return false; }
+    // 查询并重置最近一次绘制中是否调用过 fillBackdropBlur
+    virtual bool takeBackdropBlurUsed() { return false; }
     // 透明挖洞：在预乘合成 UI 层清零圆角矩形区域 Alpha，使底层 DComp 原生宿主（如 WebView2）透出；
     // 非合成后端安全为空操作。
     virtual void punchHole(const Rect& r, const Corners& radii, float opacity = 1.f) {

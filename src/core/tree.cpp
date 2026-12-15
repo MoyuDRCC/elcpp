@@ -163,6 +163,10 @@ bool applyElement(Node& n, Element& e, bool created, bool suppressTransitions, b
     }
 
     n.key = e.key;
+    if (n.draw != e.spec.draw || n.kind != e.kind) {
+        n.setFlag(kNodeUsesBackdrop, false);
+        n.setFlag(kNodeBackdropProbed, false);
+    }
     n.kind = e.kind;
     n.mod = e.mod;
     n.visual = std::move(e.spec.visual);
@@ -833,6 +837,14 @@ void paintNodeRec(Node& n, Canvas& c, Point origin, const Rect& cullRect,
     if (clipChildren) nextWorldClip = nextWorldClip.intersect(transformRectBounds(r, nextWorldTransform));
     if (scroll) nextWorldClip = nextWorldClip.intersect(transformRectBounds(scrollClip, nextWorldTransform));
 
+    // 仅对“已知含毛玻璃”或“首次探针的透明浮层”预捕获主背板：
+    // 毛玻璃浮层首帧即无闪变；普通不透明弹窗/Tooltip 首帧探测未用毛玻璃后后续帧零 Flush 开销
+    bool openedBackdropScope = false;
+    if (n.usesBackdrop() || (n.isOverlay() && useOpacityLayer && !n.backdropProbed())) {
+        const Rect worldR = transformRectBounds(r, nextWorldTransform);
+        openedBackdropScope = c.beginBackdropScope(worldR);
+    }
+
     // 先压变换再压透明度层：layerBounds 落在节点局部坐标，由后端按当前变换精确映射到设备像素
     if (hasTransform) c.pushTransform(transform);
     if (useOpacityLayer) c.pushOpacity(opacity, opacityLayerBounds);
@@ -861,7 +873,11 @@ void paintNodeRec(Node& n, Canvas& c, Point origin, const Rect& cullRect,
             // 只覆盖交互位；disabled/checked/selected/loading 由组件自己写（08 §3）
             n.visual->state = (n.visual->state & ~(kHover | kActive | kFocus)) |
                               (n.state & (kHover | kActive | kFocus));
+            if (!openedBackdropScope) (void)c.takeBackdropBlurUsed();
             fn(n.visual.get(), c);
+            if (!openedBackdropScope && c.takeBackdropBlurUsed()) {
+                n.setFlag(kNodeUsesBackdrop, true);
+            }
         }
     }
 
@@ -966,6 +982,10 @@ void paintNodeRec(Node& n, Canvas& c, Point origin, const Rect& cullRect,
 
     if (useOpacityLayer) c.popOpacity();
     if (hasTransform) c.popTransform();
+    if (openedBackdropScope) {
+        n.setFlag(kNodeUsesBackdrop, c.endBackdropScope());
+        n.setFlag(kNodeBackdropProbed, true);
+    }
 }
 
 void paintNode(Node& n, Canvas& c, Point origin, const Rect& cullRect, const Rect& viewport) {
