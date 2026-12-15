@@ -376,6 +376,8 @@ public:
     // 系统外观与无障碍偏好感知：查询当前系统快照并订阅变更事件（UI 线程回调）
     virtual SystemPreferences systemPreferences() const { return {}; }
     virtual void setSystemPreferencesChangedHandler(std::function<void(const SystemPreferences&)> cb) { (void)cb; }
+    // 单格鼠标滚轮对应的 DIP 步长（Windows 遵循 SPI_GETWHEELSCROLLLINES，默认 3 行 × 32 DIP = 96 DIP）
+    virtual float wheelStepDip() const { return 96.f; }
 
     // 系统会话与电源事件（锁屏/解锁/休眠/唤醒）
     enum class SessionEvent : uint8_t { Locked, Unlocked, Suspending, Resumed };

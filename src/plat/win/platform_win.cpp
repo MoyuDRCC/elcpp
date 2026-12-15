@@ -178,6 +178,14 @@ public:
         cachedSystemPrefs_ = querySystemPreferences();
         systemPrefsValid_ = true;
     }
+    float wheelStepDip() const override {
+        UINT lines = 3;
+        if (SystemParametersInfoW(SPI_GETWHEELSCROLLLINES, 0, &lines, 0)) {
+            if (lines == WHEEL_PAGESCROLL) return 240.f;
+            if (lines > 0) return std::clamp(static_cast<float>(lines) * 32.f, 32.f, 240.f);
+        }
+        return 96.f;
+    }
     void setSessionEventHandler(std::function<void(SessionEvent)> cb) override {
         elc::startSessionHost(std::move(cb));
     }

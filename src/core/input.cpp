@@ -21,8 +21,10 @@ std::function<bool(Event&)>& globalKeyHandler();
 namespace el::detail {
 namespace {
 
-// 滚轮一格滚动的 DIP 距离
-constexpr float kWheelStep = 48.f;
+// 默认单格滚轮 DIP 距离（无平台实例时的兜底值，正常由 Platform::wheelStepDip 提供）
+constexpr float kDefaultWheelStep = 96.f;
+// 离散机械滚轮判定阈值：整格滚轮 |lines| >= 1.0，高精度触控板微增量为小数
+constexpr float kDiscreteWheelThreshold = 0.85f;
 
 void fillEvent(Event& e, const Node& target, Point windowPos) {
     e.pos = windowToNodeLocal(target, windowPos);
@@ -337,7 +339,8 @@ void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
         if (!overlays_.empty() || !nativeSurfaces_.empty() || hasRootFocusRing) markPaintDirty();
         else markNodePaintDirty(n, n.abs, 8.f);
     };
-    auto scrollAxis = [&](Node& n, bool horiz, float delta) -> bool {
+    const float wheelStep = platform_ ? platform_->wheelStepDip() : kDefaultWheelStep;
+    auto scrollAxis = [&](Node& n, bool horiz, float delta, bool discrete) -> bool {
         ScrollExt* sc = n.scrollExt();
         if (!sc) return false;
         if (horiz && sc->spec.bothAxes) {
@@ -351,7 +354,14 @@ void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
                 applyScrollOffsetX(n, next);
                 return true;
             }
-            const float base = sc->animatingX ? sc->targetX : sc->offsetX;
+            if (!discrete || isReducedMotion()) {
+                const float next = std::clamp(sc->offsetX + delta, 0.f, maxOffset);
+                if (next == sc->offsetX && !sc->animatingX) return false;
+                applyScrollOffsetX(n, next);
+                return true;
+            }
+            const bool sameDir = sc->animatingX && ((sc->targetX - sc->offsetX) * delta >= 0.f);
+            const float base = sameDir ? sc->targetX : sc->offsetX;
             const float next = std::clamp(base + delta, 0.f, maxOffset);
             if (next == base && !sc->animatingX) return false;
             sc->targetX = next;
@@ -365,6 +375,28 @@ void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
         const float maxOffset = std::max(0.f, sc->spec.contentExtent - viewportExtent(n));
         if (maxOffset <= 0.f) return false;
         if (sc->spec.offset >= 0.f) {
+            if (sc->spec.onWheel) {
+                const uint32_t nodeId = n.a11yId;
+                const uint64_t epoch = nodeDestroyEpoch_;
+                auto onWheelCopy = sc->spec.onWheel;
+                bool consumed = false;
+                try {
+                    consumed = onWheelCopy(delta, discrete);
+                } catch (const std::exception& e) {
+                    logMessage(LogLevel::Error, "core ", "onWheel callback threw: %s", e.what());
+                } catch (...) {
+                    logMessage(LogLevel::Error, "core ", "onWheel callback threw unknown exception");
+                }
+                if (consumed) {
+                    if (Node* liveNode = resolveNode(&n, nodeId, epoch)) {
+                        if (ScrollExt* liveSc = liveNode->scrollExt()) {
+                            liveSc->barLastActiveMs = animationNowMs();
+                        }
+                    }
+                    return true;
+                }
+                return false;
+            }
             const float current = inputScrollOffset(n, false, scrollInputEpoch_);
             const float next = std::clamp(current + delta, 0.f, maxOffset);
             if (next == current) return false;
@@ -372,7 +404,14 @@ void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
             applyScrollOffset(n, next);
             return true;
         }
-        const float base = sc->animating ? sc->target : sc->offset;
+        if (!discrete || isReducedMotion()) {
+            const float next = std::clamp(sc->offset + delta, 0.f, maxOffset);
+            if (next == sc->offset && !sc->animating) return false;
+            applyScrollOffset(n, next);
+            return true;
+        }
+        const bool sameDir = sc->animating && ((sc->target - sc->offset) * delta >= 0.f);
+        const float base = sameDir ? sc->target : sc->offset;
         const float next = std::clamp(base + delta, 0.f, maxOffset);
         if (next == base && !sc->animating) return false;
         sc->target = next;
@@ -382,12 +421,15 @@ void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
         return true;
     };
 
+    const bool discreteY = std::fabs(linesY) >= kDiscreteWheelThreshold;
+    const bool discreteX = std::fabs(linesX) >= kDiscreteWheelThreshold;
+
     // Shift + 纵向滚轮优先映射为横向滚动；若祖先链上无横向可滚容器则回退为纵向滚动
     if (linesX == 0.f && shift && linesY != 0.f) {
-        const float shiftDeltaX = -linesY * kWheelStep;
+        const float shiftDeltaX = -linesY * wheelStep;
         for (Node* n = from; n; n = n->parent) {
             if (n->layout != LayoutKind::Scroll) continue;
-            if (scrollAxis(*n, true, shiftDeltaX)) return;
+            if (scrollAxis(*n, true, shiftDeltaX, discreteY)) return;
         }
     }
 
@@ -395,24 +437,24 @@ void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
     if (linesX != 0.f) {
         const uint32_t fromId = from ? from->a11yId : 0;
         const uint64_t destroyEpoch = nodeDestroyEpoch_;
-        const float deltaX = linesX * kWheelStep;
+        const float deltaX = linesX * wheelStep;
         for (Node* n = from; n; n = n->parent) {
             if (n->layout != LayoutKind::Scroll) continue;
-            if (scrollAxis(*n, true, deltaX)) break;
+            if (scrollAxis(*n, true, deltaX, discreteX)) break;
         }
         // 横向滚动回调可能卸载节点，纵向分发前重新确认原命中节点。
         from = resolveNode(from, fromId, destroyEpoch);
     }
     if (linesY != 0.f) {
-        const float deltaY = -linesY * kWheelStep;
+        const float deltaY = -linesY * wheelStep;
         for (Node* n = from; n; n = n->parent) {
             if (n->layout != LayoutKind::Scroll) continue;
             const ScrollExt* sc = n->scrollExt();
             if (!sc) continue;
             // 单轴水平容器也接受普通纵向滚轮（兼容既有横向滚动条交互）
             if (!sc->spec.bothAxes && sc->spec.axis == Orientation::Horizontal) {
-                if (scrollAxis(*n, true, deltaY)) return;
-            } else if (scrollAxis(*n, false, deltaY)) {
+                if (scrollAxis(*n, true, deltaY, discreteY)) return;
+            } else if (scrollAxis(*n, false, deltaY, discreteY)) {
                 return;
             }
         }

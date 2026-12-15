@@ -92,6 +92,8 @@ struct ScrollSpec {
     bool showBar = true;
     float barOpacity = 1.f;      // 滚动条附加不透明度系数 [0, 1]（支持外部静音淡出）
     std::function<void(float)> onScroll;  // 受控模式下的偏移变更回调
+    // 受控模式下的滚轮增量回调（deltaDip 像素增量 + 是否离散整格滚轮）：返回 true 表示已消费，false 继续冒泡给外层滚动容器
+    std::function<bool(float deltaDip, bool discrete)> onWheel;
     // ---- 双轴扩展（默认关闭，完全兼容既有单轴用法） ----
     bool bothAxes = false;
     float offsetX = -1.f;

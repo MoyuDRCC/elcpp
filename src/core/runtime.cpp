@@ -557,17 +557,35 @@ void View::compose() {
         composer_.dirtyPaint = true;
         composer_.paintDirtyFull = true;
         composer_.paintDirtyRects.clear();
-    } else if (!composer_.paintDirtyFull) {
-        // 布局与结构均未变更，依托 Scope/MemoScope 跳过边界仅对实际重跑且变更绘制的节点标局部脏区
-        for (Node* touched : report.touchedNodes) {
-            if (touched && !touched->abs.empty()) {
-                const float outset = (touched->visual || !touched->children.empty()) ? 28.f : 12.f;
-                markNodePaintDirty(*touched, touched->abs, outset);
+    } else {
+        // 仅受控滚动偏移变化且结构与内容尺寸未变：原地更新滚动子树绝对坐标、滚动条与悬停，跳过整树 layoutAll
+        if (!report.scrolledNodes.empty()) {
+            for (Node* sn : report.scrolledNodes) {
+                if (sn && !sn->abs.empty()) {
+                    computeAbs(*sn, Point{ sn->abs.x - sn->frame.x, sn->abs.y - sn->frame.y });
+                }
+            }
+            if (!overlays_.empty()) layoutOverlays();
+            if (mouse_.x >= 0.f && mouse_.y >= 0.f) updateHover(mouse_);
+            const bool hasRootFocusRing = focused_ && focused_->focusVisible() && !focused_->customFocusRing();
+            if (!overlays_.empty() || !nativeSurfaces_.empty() || hasRootFocusRing) {
+                composer_.dirtyPaint = true;
+                composer_.paintDirtyFull = true;
+                composer_.paintDirtyRects.clear();
             }
         }
-        // 没有任何可见节点产生脏区（变更全部在视口外或纯状态空转）时跳过无意义整窗重绘
-        if (composer_.paintDirtyRects.empty()) {
-            composer_.dirtyPaint = false;
+        if (!composer_.paintDirtyFull) {
+            // 布局与结构均未变更，依托 Scope/MemoScope 跳过边界仅对实际重跑且变更绘制的节点标局部脏区
+            for (Node* touched : report.touchedNodes) {
+                if (touched && !touched->abs.empty()) {
+                    const float outset = (touched->visual || !touched->children.empty()) ? 28.f : 12.f;
+                    markNodePaintDirty(*touched, touched->abs, outset);
+                }
+            }
+            // 没有任何可见节点产生脏区（变更全部在视口外或纯状态空转）时跳过无意义整窗重绘
+            if (composer_.paintDirtyRects.empty()) {
+                composer_.dirtyPaint = false;
+            }
         }
     }
     ++workStats_.composeRuns;
@@ -1366,7 +1384,7 @@ void View::advanceTransitions(double nowMs) {
                         sc->offset = sc->target;
                         sc->animating = false;
                     } else {
-                        sc->offset += diff * (1.f - std::exp(-dt / 36.f));
+                        sc->offset += diff * (1.f - std::exp(-dt / 42.f));
                         running = true;
                     }
                     nodeScrolled = true;
@@ -1381,7 +1399,7 @@ void View::advanceTransitions(double nowMs) {
                         sc->offsetX = sc->targetX;
                         sc->animatingX = false;
                     } else {
-                        sc->offsetX += diffX * (1.f - std::exp(-dt / 36.f));
+                        sc->offsetX += diffX * (1.f - std::exp(-dt / 42.f));
                         running = true;
                     }
                     nodeScrolled = true;

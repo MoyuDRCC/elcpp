@@ -57,7 +57,10 @@ RowRange visibleRangeVariable(const HeightIndex& idx, float scroll, float viewpo
     return range;
 }
 
+struct ViewportVisual;
+
 struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
+    std::shared_ptr<ViewportVisual> viewportVisual;
     bool mounted = true;
     size_t count = 0;
     float itemSize = 0.f;
@@ -87,6 +90,13 @@ struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
     // 跨未实测行跳转锚点：在可视窗口全部行实测稳定前持续锁定目标行顶边，收敛当帧自动释放
     std::optional<size_t> anchorTargetIndex;
     float anchorTopInset = 0.f;
+
+    // 离散鼠标滚轮平滑惯性通道（帧率无关指数追随；触控板微增量与滚动条拖拽直通 1:1）
+    bool wheelActive = false;
+    bool wheelStepped = false;
+    bool wheelFrameQueued = false;
+    float wheelTarget = 0.f;
+    double wheelLastStepMs = 0.0;
 
     // 命令式平滑滚动通道（EaseOutCubic，遇手动滚轮/拖拽立即中断）
     bool smoothActive = false;
@@ -137,6 +147,8 @@ struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
         anchorTopInset = 0.f;
         pendingScroll.reset();
         stickChaseActive = false;
+        wheelActive = false;
+        wheelStepped = false;
     }
 
     void setStickingInternal(bool next) {
@@ -219,7 +231,7 @@ struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
 };
 
 struct ViewportVisual : VisualBase {
-    std::shared_ptr<VirtualListCtx> ctx;
+    std::weak_ptr<VirtualListCtx> ctx;
 };
 
 struct MeasuredRowVisual : VisualBase {
@@ -234,7 +246,9 @@ void layoutMeasuredRow(const VisualBase& raw, Size size) {
 
 void layoutViewport(const VisualBase& raw, Size size) {
     const auto& visual = static_cast<const ViewportVisual&>(raw);
-    auto& ctx = *visual.ctx;
+    auto live = visual.ctx.lock();
+    if (!live) return;
+    auto& ctx = *live;
     // 最小化或容器折叠成 0 尺寸时直接丢弃测量，保护已有行高表与滚动锚点不被 0 宽污染
     if (size.w <= 1.f || size.h <= 1.f) {
         ctx.layoutRows.clear();
@@ -277,6 +291,17 @@ void layoutViewport(const VisualBase& raw, Size size) {
         bool scrollAdjusted = false;
         if (ctx.smoothActive) {
             ctx.smoothStartOffset = std::max(0.f, ctx.smoothStartOffset + deltaAbove);
+        } else if (ctx.wheelActive && !ctx.controlled) {
+            // 惯性滚轮滑过未实测历史行时，同步平移目标与当前偏移，保持视觉速度恒定无回弹
+            if (deltaAbove != 0.f) {
+                const float maxS = ctx.maxScroll();
+                ctx.wheelTarget = std::clamp(ctx.wheelTarget + deltaAbove, 0.f, maxS);
+                const float compensated = std::clamp(current + deltaAbove, 0.f, maxS);
+                if (std::fabs(compensated - current) > 0.5f) {
+                    ctx.offsetState.set(compensated);
+                    scrollAdjusted = true;
+                }
+            }
         } else if (ctx.sticking && ctx.smoothStick && !isReducedMotion() && !ctx.controlled &&
                    ctx.initialStickSnapped && !snapNow) {
             // 常规流式增长的阻尼追底模式：不在此处硬跳至 maxScroll，交由下一拍平滑指数追随吸收高度增量
@@ -303,6 +328,8 @@ void layoutViewport(const VisualBase& raw, Size size) {
         const bool needSettle = !ctx.controlled && (heightsChanged || scrollAdjusted || heightChanged);
         if (resizeStick && needSettle) {
             ctx.stickChaseActive = false;
+            ctx.wheelActive = false;
+            ctx.wheelStepped = false;
             ctx.snapStickPasses = kResizeSnapBudget;
         } else if (!needSettle) {
             ctx.snapStickPasses = 0;
@@ -457,6 +484,8 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
         ctx.initialStickSnapped = false;
         ctx.stickChaseActive = false;
         ctx.snapStickPasses = 0;
+        ctx.wheelActive = false;
+        ctx.wheelStepped = false;
     }
     if (props.stickToBottom && !ctx.stickInitialized) {
         ctx.stickInitialized = true;
@@ -480,21 +509,22 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
         uint64_t nextKey = 0u;
         size_t nextOldIdx = 0u;
         float nextSubOffset = 0.f;
+        float anchorPreScroll = 0.f;
         const bool trackAnchor =
             props.itemKey && !trustDataUnchanged && ctx.heights.count() > 0 && ctx.count > 0 &&
             !(ctx.stickToBottom && ctx.sticking) && !ctx.smoothActive && !ctx.anchorTargetIndex;
         if (trackAnchor) {
-            const float preScroll = controlled ? props.offset : offset.peek();
-            anchorOldIdx = ctx.heights.findIndexAt(preScroll);
+            anchorPreScroll = controlled ? props.offset : offset.peek();
+            anchorOldIdx = ctx.heights.findIndexAt(anchorPreScroll);
             anchorKey = ctx.heights.keyOf(anchorOldIdx);
             if (anchorKey != 0u) {
-                anchorSubOffset = preScroll - ctx.heights.offsetOf(anchorOldIdx);
+                anchorSubOffset = anchorPreScroll - ctx.heights.offsetOf(anchorOldIdx);
             }
             if (anchorOldIdx == 0u && ctx.heights.count() > 1u) {
                 nextOldIdx = 1u;
                 nextKey = ctx.heights.keyOf(1u);
                 if (nextKey != 0u) {
-                    nextSubOffset = preScroll - ctx.heights.offsetOf(1u);
+                    nextSubOffset = anchorPreScroll - ctx.heights.offsetOf(1u);
                 }
             }
         }
@@ -521,6 +551,11 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
             if (resolvedIdx) {
                 const float anchoredScroll =
                     std::clamp(ctx.heights.offsetOf(*resolvedIdx) + resolvedSub, 0.f, ctx.maxScroll());
+                if (ctx.wheelActive) {
+                    // 惯性滚轮滑行中顶部前插历史消息时同步平移滚轮目标，防止把视口拉回顶部
+                    ctx.wheelTarget =
+                        std::clamp(ctx.wheelTarget + (anchoredScroll - anchorPreScroll), 0.f, ctx.maxScroll());
+                }
                 if (controlled) ctx.scheduleControlledScroll(anchoredScroll);
                 else offset.mutate() = anchoredScroll;
             }
@@ -579,6 +614,39 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
         }
         if (controlled) ctx.scheduleControlledScroll(rawScroll);
         else offset.mutate() = rawScroll;
+    } else if (ctx.wheelActive && !controlled) {
+        // 离散鼠标滚轮平滑追随：首帧即走一拍零启动延迟，后续按真实 dt 指数平滑逼近目标（60/120/144Hz 一致手感）
+        const float dest = (ctx.stickToBottom && ctx.sticking) ? maxS : std::clamp(ctx.wheelTarget, 0.f, maxS);
+        ctx.wheelTarget = dest;
+        const float diff = dest - rawScroll;
+        if (std::fabs(diff) <= 0.4f) {
+            rawScroll = dest;
+            ctx.wheelActive = false;
+            ctx.wheelStepped = false;
+        } else {
+            const double nowMs = animationNowMs();
+            const double rawDt = nowMs - ctx.wheelLastStepMs;
+            if (!ctx.wheelStepped || rawDt >= 0.5) {
+                const double dtMs = ctx.wheelStepped ? std::clamp(rawDt, 1.0, 50.0) : 16.0;
+                ctx.wheelStepped = true;
+                ctx.wheelLastStepMs = nowMs;
+                constexpr float kWheelSmoothTauMs = 42.f;
+                const float factor = 1.f - std::exp(-static_cast<float>(dtMs) / kWheelSmoothTauMs);
+                rawScroll += diff * factor;
+            }
+            if (std::fabs(dest - rawScroll) <= 0.4f) {
+                rawScroll = dest;
+                ctx.wheelActive = false;
+                ctx.wheelStepped = false;
+            } else if (!ctx.wheelFrameQueued) {
+                ctx.wheelFrameQueued = true;
+                detail::postAfterLayout(mountedAction(ctx.weak_from_this(), [](VirtualListCtx& live) {
+                    live.wheelFrameQueued = false;
+                    if (live.wheelActive) live.measureRev.touch();
+                }));
+            }
+        }
+        offset.mutate() = rawScroll;
     } else if (ctx.anchorTargetIndex && *ctx.anchorTargetIndex < ctx.count) {
         rawScroll = std::clamp(ctx.offsetOf(*ctx.anchorTargetIndex) - ctx.anchorTopInset, 0.f, maxS);
         if (controlled && std::fabs(rawScroll - props.offset) > 0.5f) {
@@ -654,8 +722,11 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
         props.onVisibleRange(range.first, range.last);
     }
 
-    auto viewport = std::make_shared<ViewportVisual>();
-    viewport->ctx = live;
+    if (!ctx.viewportVisual) {
+        ctx.viewportVisual = std::make_shared<ViewportVisual>();
+        ctx.viewportVisual->ctx = live;
+    }
+    const auto& viewport = ctx.viewportVisual;
 
     Semantics listSem;
     listSem.role = Role::List;
@@ -743,6 +814,61 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
                 }
             }
             live->writeScroll(value);
+        };
+        scrollSpec.scroll.onWheel = [live](float deltaDip, bool discrete) -> bool {
+            if (std::fabs(deltaDip) < 0.01f) return false;
+            const float maxNow = live->maxScroll();
+            if (maxNow <= 0.f) return false;
+            const float cur = live->controlled ? live->lastRenderedScroll : live->offsetState.peek();
+            const bool canSmooth = discrete && !isReducedMotion() && !live->controlled;
+            if (!canSmooth) {
+                // 高精度触控板微增量、受控模式或减弱动效：1:1 直通跟手
+                live->cancelProgrammaticNav();
+                const float next = std::clamp(cur + deltaDip, 0.f, maxNow);
+                if (std::fabs(next - cur) < 0.01f) return false;
+                live->lastNotifiedStickMax = -1.f;
+                if (live->stickToBottom) {
+                    if (deltaDip < -0.01f && next < maxNow - 0.01f) {
+                        live->setStickingInternal(false);
+                    } else if (deltaDip > 0.01f && maxNow - next <= live->stickThreshold) {
+                        live->setStickingInternal(true);
+                    }
+                }
+                live->writeScroll(next);
+                return true;
+            }
+            // 离散鼠标滚轮：同向连拨叠加目标实现平滑加速，反向立即从当前位点折返避免拖尾
+            const bool sameDir = live->wheelActive && ((live->wheelTarget - cur) * deltaDip >= 0.f);
+            const float base = sameDir ? live->wheelTarget : cur;
+            const float nextTarget = std::clamp(base + deltaDip, 0.f, maxNow);
+            if (std::fabs(nextTarget - cur) < 0.01f && !live->wheelActive) return false;
+
+            const bool wasActive = live->wheelActive;
+            live->smoothActive = false;
+            live->smoothToEnd = false;
+            live->smoothTargetIndex.reset();
+            live->smoothTargetInset = 0.f;
+            live->anchorTargetIndex.reset();
+            live->anchorTopInset = 0.f;
+            live->pendingScroll.reset();
+            live->stickChaseActive = false;
+            live->lastNotifiedStickMax = -1.f;
+            if (live->stickToBottom) {
+                if (deltaDip < -0.01f && nextTarget < maxNow - 0.01f) {
+                    live->setStickingInternal(false);
+                } else if (deltaDip > 0.01f && maxNow - nextTarget <= live->stickThreshold) {
+                    live->setStickingInternal(true);
+                }
+            }
+            live->wheelTarget = nextTarget;
+            live->wheelActive = true;
+            if (!wasActive) {
+                live->wheelStepped = false;
+                live->wheelLastStepMs = animationNowMs();
+            }
+            if (live->onScroll) invokeCopy(live->onScroll, nextTarget);
+            live->measureRev.touch();
+            return true;
         };
 
         Emit(scrollSpec, Modifier{}.fillMaxWidth().fillMaxHeight(), [&] {

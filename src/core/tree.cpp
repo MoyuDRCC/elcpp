@@ -46,7 +46,9 @@ void applyModifierOverridePatch(Modifier& dst, const Modifier& patch) {
 }
 #endif
 
-bool applyElement(Node& n, Element& e, bool created, bool suppressTransitions, bool* outPaintTouched) {
+bool applyElement(Node& n, Element& e, bool created, bool suppressTransitions, bool* outPaintTouched,
+                  bool* outScrollOffsetOnly = nullptr) {
+    if (outScrollOffsetOnly) *outScrollOffsetOnly = false;
 #ifdef EL_ENABLE_INSPECTOR
     if (const NodeDebugExt* dbg = n.debugExt(); dbg && dbg->hasModOverride) {
         applyModifierOverridePatch(e.mod, dbg->modOverride);
@@ -102,9 +104,17 @@ bool applyElement(Node& n, Element& e, bool created, bool suppressTransitions, b
             const ScrollSpec& scroll = e.spec.scroll;
             const float curOff = oldScroll ? oldScroll->offset : 0.f;
             const float curOffX = oldScroll ? oldScroll->offsetX : 0.f;
-            // 受控偏移改变后，命中区域和滚动条几何也要使用新的位置。
-            layoutChanged = (scroll.offset >= 0.f && curOff != scroll.offset) ||
-                            (scroll.bothAxes && scroll.offsetX >= 0.f && curOffX != scroll.offsetX);
+            const bool offsetChanged = (scroll.offset >= 0.f && curOff != scroll.offset) ||
+                                       (scroll.bothAxes && scroll.offsetX >= 0.f && curOffX != scroll.offsetX);
+            if (offsetChanged) {
+                if (!n.abs.empty()) {
+                    // 仅受控滚动偏移变化且容器已布局：走零 layoutAll 快路径（后续直接 computeAbs + 局部重绘）
+                    if (outScrollOffsetOnly) *outScrollOffsetOnly = true;
+                    if (outPaintTouched) *outPaintTouched = true;
+                } else {
+                    layoutChanged = true;
+                }
+            }
         }
         if (!layoutChanged && e.isOverlay) {
             if (!oldOv) {
@@ -530,13 +540,17 @@ bool reconcileChildren(Node* parent, const std::vector<Element*>& source,
                node->mod.scaleFactorY != e->mod.scaleFactorY ||
                node->mod.rotationDeg != e->mod.rotationDeg)));
         bool paintTouched = false;
-        if (applyElement(*node, *e, created, suppressTransitions, &paintTouched)) layoutChanged = true;
+        bool scrollOffsetOnly = false;
+        if (applyElement(*node, *e, created, suppressTransitions, &paintTouched, &scrollOffsetOnly)) {
+            layoutChanged = true;
+        }
         // 必须在 applyElement 复制 uncounted 标记后再计入创建统计，避免检查器覆盖层污染业务节点数
         if (created) {
             if (View* view = currentViewOrNull()) view->recordNodeCreated(*node);
         }
         if (report && hadUnclippedContainerXfChange) report->structuralChanged = true;
         if (report && paintTouched && !created) report->touchedNodes.push_back(node.get());
+        if (report && scrollOffsetOnly && !created) report->scrolledNodes.push_back(node.get());
         node->parent = parent;
         if (reconcileChildren(node.get(), e->children, node->children, scopeParents, report, suppressTransitions)) {
             layoutChanged = true;

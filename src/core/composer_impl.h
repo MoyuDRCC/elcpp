@@ -186,6 +186,7 @@ bool takeFrameRequest();
 struct ReconcileReport {
     bool structuralChanged = false;    // 存在节点增删、重排或跳过失败时退回全窗重绘
     std::vector<Node*> touchedNodes;   // 本帧未被 Scope/MemoScope 跳过且自身绘制可能发生变更的节点
+    std::vector<Node*> scrolledNodes;  // 仅受控滚动偏移变更、结构与内容尺寸未变的滚动容器（免全窗 layoutAll 快路径）
 };
 
 bool belongsToScope(uint64_t nodeScopeId, uint64_t targetScopeId, const std::vector<uint64_t>* scopeParents);
