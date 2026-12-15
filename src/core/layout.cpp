@@ -247,9 +247,14 @@ Size measureRowColumn(Node& n, const Constraints& parent, bool row) {
             Node& ch = *n.children[i];
             const float marMain = (ch.mod.set & kModMargin) ? (row ? ch.mod.mar.horizontal() : ch.mod.mar.vertical()) : 0.f;
             const float marCross = (ch.mod.set & kModMargin) ? (row ? ch.mod.mar.vertical() : ch.mod.mar.horizontal()) : 0.f;
-            // 主轴额度含 margin：测量时只给扣掉 margin 的内容宽
-            const Size s = measureNode(ch, constraintsFor(std::max(0.f, share - marMain),
-                                                           crossAlign == Align::Stretch || fillsCross(ch)));
+            // 增长项分配到的主轴额度即其最终盒长，给出主轴紧约束，确保子容器内部的 justify/align 按真实盒长居中对齐
+            float innerShare = std::max(0.f, share - marMain);
+            if (row && (ch.mod.set & kModMaxWidth)) innerShare = std::min(innerShare, std::max(0.f, ch.mod.maxWidth));
+            if (!row && (ch.mod.set & kModMaxHeight)) innerShare = std::min(innerShare, std::max(0.f, ch.mod.maxHeight));
+            Constraints cc = constraintsFor(innerShare, crossAlign == Align::Stretch || fillsCross(ch));
+            if (row) cc.minW = innerShare;
+            else cc.minH = innerShare;
+            const Size s = measureNode(ch, cc);
             mains[i] = share;  // 保留分配值：空盒子会被量成 0，不能把分配吃掉
             crosses[i] = crossOf(s, row) + marCross;
         }
@@ -258,21 +263,24 @@ Size measureRowColumn(Node& n, const Constraints& parent, bool row) {
     // 主轴分配
     if (!unbounded && !n.mod.wrap) {
         distributeMain(mains, grows, mins, fixed, maxMain, gap, count);
-        // 分配后按新主轴尺寸重新测量，让文本按最终宽度换行
+        // 分配后按新主轴尺寸重新测量，让文本按最终宽度换行、增长子容器按最终尺寸对齐
         for (size_t i = 0; i < count; ++i) {
             Node& ch = *n.children[i];
             if (fixed[i] || mains[i] == mainOf(ch.size, row)) continue;
             const float assigned = mains[i];
             const float marMain = (ch.mod.set & kModMargin) ? (row ? ch.mod.mar.horizontal() : ch.mod.mar.vertical()) : 0.f;
             const float marCross = (ch.mod.set & kModMargin) ? (row ? ch.mod.mar.vertical() : ch.mod.mar.horizontal()) : 0.f;
+            float innerAssigned = std::max(0.f, assigned - marMain);
+            if (row && (ch.mod.set & kModMaxWidth)) innerAssigned = std::min(innerAssigned, std::max(0.f, ch.mod.maxWidth));
+            if (!row && (ch.mod.set & kModMaxHeight)) innerAssigned = std::min(innerAssigned, std::max(0.f, ch.mod.maxHeight));
             Constraints cc;
-            cc.minW = 0.f;
-            cc.minH = 0.f;
+            cc.minW = (row && grows[i] > 0.f) ? innerAssigned : 0.f;
+            cc.minH = (!row && grows[i] > 0.f) ? innerAssigned : 0.f;
             if (row) {
-                cc.maxW = std::max(0.f, assigned - marMain);
+                cc.maxW = innerAssigned;
                 cc.maxH = (crossAlign == Align::Stretch) ? maxCross : kInfinity;
             } else {
-                cc.maxH = std::max(0.f, assigned - marMain);
+                cc.maxH = innerAssigned;
                 cc.maxW = (crossAlign == Align::Stretch) ? maxCross : kInfinity;
             }
             const Size s = measureNode(ch, cc);
