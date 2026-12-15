@@ -76,11 +76,14 @@ bool applyElement(Node& n, Element& e, bool created, bool suppressTransitions, b
         const size_t oldGridCount = oldGrid ? oldGrid->tracks.size() : 0;
         const Orientation oldScrollAxis = oldScroll ? oldScroll->spec.axis : Orientation::Vertical;
         const bool oldScrollBoth = oldScroll ? oldScroll->spec.bothAxes : false;
+        const bool oldScrollShowBar = oldScroll ? oldScroll->spec.showBar : true;
+        const ScrollbarGutter oldScrollGutter = oldScroll ? oldScroll->spec.gutter : ScrollbarGutter::Auto;
 
         if (n.kind != e.kind || n.layout != e.spec.layout || n.focusable() != e.spec.focusable ||
             n.measureFn != e.spec.measure || !n.mod.sameLayout(e.mod) || oldGridGap != e.spec.grid.gap ||
             oldGridCount != e.gridTracks.size() || oldScrollAxis != e.spec.scroll.axis ||
-            oldScrollBoth != e.spec.scroll.bothAxes || n.isOverlay() != e.isOverlay) {
+            oldScrollBoth != e.spec.scroll.bothAxes || oldScrollShowBar != e.spec.scroll.showBar ||
+            oldScrollGutter != e.spec.scroll.gutter || n.isOverlay() != e.isOverlay) {
             layoutChanged = true;
         }
         if (!layoutChanged && !e.gridTracks.empty()) {
@@ -813,8 +816,10 @@ void paintNodeRec(Node& n, Canvas& c, Point origin, const Rect& cullRect,
     }
 
     const Point childOrigin{ r.x + n.mod.pad.l, r.y + n.mod.pad.t };
-    const Rect scrollClip{ childOrigin.x, childOrigin.y, std::max(0.f, r.w - n.mod.pad.horizontal()),
-                           std::max(0.f, r.h - n.mod.pad.vertical()) };
+    const float gutterV = sc ? sc->reservedGutterV : 0.f;
+    const float gutterH = sc ? sc->reservedGutterH : 0.f;
+    const Rect scrollClip{ childOrigin.x, childOrigin.y, std::max(0.f, r.w - n.mod.pad.horizontal() - gutterV),
+                           std::max(0.f, r.h - n.mod.pad.vertical() - gutterH) };
     Rect childCull = localCull;
     if (clipChildren) childCull = childCull.intersect(r);
     if (scroll) childCull = childCull.intersect(scrollClip);
@@ -888,41 +893,62 @@ void paintNodeRec(Node& n, Canvas& c, Point origin, const Rect& cullRect,
         const TokenId thumbTok = Theme::current().find("scrollbar.thumb");
         const TokenId thumbHoverTok = Theme::current().find("scrollbar.thumb.hover");
         const bool customPalette = (thumbTok != kInvalidToken);
-        const bool customWidth = (Theme::current().find("scrollbar.width") != kInvalidToken);
-        auto paintOneBar = [&](const Rect& baseThumb, bool vertical, float hoverT, float visibleT) {
+        auto paintOneBar = [&](const Rect& trackRect, const Rect& baseThumb, bool vertical,
+                               float hoverT, float visibleT, bool dragging) {
             if (baseThumb.w <= 0.f || baseThumb.h <= 0.f) return;
-            const float grow = (customWidth ? 1.f : 2.5f) * hoverT;
+            const float barOp = std::clamp(sc->spec.barOpacity, 0.f, 1.f);
+            if (barOp <= 0.01f) return;
+
+            // 未激活时更纤细轻盈，悬停/拖拽时平滑舒展为完整胶囊，始终稳居中于独立槽内不越界
+            const float activeT = dragging ? 1.f : hoverT;
+            const float restSlim = (vertical ? baseThumb.w : baseThumb.h) >= 4.5f ? 1.f : 0.5f;
+            const float delta = -restSlim * (1.f - activeT) * (1.f - 0.6f * visibleT) + 1.f * activeT;
             Rect thumb = baseThumb;
             if (vertical) {
-                thumb.x -= grow;
-                thumb.w += grow;
+                thumb.x -= delta * 0.5f;
+                thumb.w = std::max(2.5f, thumb.w + delta);
+                const float maxRight = baseThumb.right() + 0.5f;
+                if (thumb.right() > maxRight) thumb.x = maxRight - thumb.w;
             } else {
-                thumb.y -= grow;
-                thumb.h += grow;
+                thumb.y -= delta * 0.5f;
+                thumb.h = std::max(2.5f, thumb.h + delta);
+                const float maxBottom = baseThumb.bottom() + 0.5f;
+                if (thumb.bottom() > maxBottom) thumb.y = maxBottom - thumb.h;
             }
-            const float barOp = std::clamp(sc->spec.barOpacity, 0.f, 1.f);
+
+            // 悬停/拖拽时淡入极淡圆角轨道底色，提供清晰可拖拽边界感，静默期完全隐形
+            if (activeT > 0.02f && trackRect.w > 0.f && trackRect.h > 0.f) {
+                const float railW = (vertical ? baseThumb.w : baseThumb.h) + 2.f;
+                const Rect rail = vertical
+                                      ? Rect{ baseThumb.x + (baseThumb.w - railW) * 0.5f, trackRect.y, railW, trackRect.h }
+                                      : Rect{ trackRect.x, baseThumb.y + (baseThumb.h - railW) * 0.5f, trackRect.w, railW };
+                const Color railCol = Tok::color(Tk::kColorTextSecondary).withAlpha(0.06f * activeT * barOp);
+                c.fillRoundRect(rail, railW * 0.5f, railCol);
+            }
+
             if (customPalette) {
                 const Color idleCol = Tok::color(thumbTok);
                 const Color hoverCol = (thumbHoverTok != kInvalidToken) ? Tok::color(thumbHoverTok) : idleCol;
-                const Color blended = idleCol.mix(hoverCol, hoverT);
-                const float vis = (0.35f + 0.65f * visibleT) * barOp;
+                const Color blended = idleCol.mix(hoverCol, activeT);
+                // 未激活静默态更透明（22% 基底），滚动中平滑提亮至 78%，悬停/拖拽平滑满幅 100%
+                const float vis = (0.22f + 0.56f * visibleT + 0.22f * activeT) * barOp;
                 if (vis > 0.01f) {
                     c.fillRoundRect(thumb, std::min(thumb.w, thumb.h) * 0.5f,
                                     blended.withAlpha((blended.a() / 255.f) * vis));
                 }
                 return;
             }
-            const float baseVis = 0.24f + 0.76f * visibleT;
-            const float alpha = (0.20f + 0.28f * hoverT) * baseVis * barOp;
+            // 默认主题色板：静默期极轻（~7%），滚动中柔和清晰（~28%），悬停/拖拽（~48%）
+            const float alpha = (0.07f + 0.21f * visibleT + 0.20f * activeT) * barOp;
             if (alpha > 0.01f) {
                 const Color bar = Tok::color(Tk::kColorTextSecondary).withAlpha(alpha);
                 c.fillRoundRect(thumb, std::min(thumb.w, thumb.h) * 0.5f, bar);
             }
         };
         const bool primaryVertical = sc->spec.bothAxes || sc->spec.axis == Orientation::Vertical;
-        paintOneBar(sc->thumb, primaryVertical, sc->barHoverT, sc->barVisibleT);
+        paintOneBar(sc->track, sc->thumb, primaryVertical, sc->barHoverT, sc->barVisibleT, sc->barDragging);
         if (sc->spec.bothAxes) {
-            paintOneBar(sc->thumbX, false, sc->barHoverTX, sc->barVisibleTX);
+            paintOneBar(sc->trackX, sc->thumbX, false, sc->barHoverTX, sc->barVisibleTX, sc->barDraggingX);
         }
     }
 
@@ -970,9 +996,11 @@ Node* hitNode(Node& n, Point pt, Point origin, bool respectClip) {
     bool allowChildren = !n.inert();
     if (clipBounds && !r.contains(localPt)) allowChildren = false;
     if (allowChildren && clipScroll) {
+        const float hitGutterV = sc ? sc->reservedGutterV : 0.f;
+        const float hitGutterH = sc ? sc->reservedGutterH : 0.f;
         const Rect innerClip{ r.x + n.mod.pad.l, r.y + n.mod.pad.t,
-                              std::max(0.f, r.w - n.mod.pad.horizontal()),
-                              std::max(0.f, r.h - n.mod.pad.vertical()) };
+                              std::max(0.f, r.w - n.mod.pad.horizontal() - hitGutterV),
+                              std::max(0.f, r.h - n.mod.pad.vertical() - hitGutterH) };
         if (!innerClip.contains(localPt)) allowChildren = false;
     }
     if (allowChildren) {

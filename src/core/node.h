@@ -64,10 +64,15 @@ struct ScrollExt {
     float barHoverTX = 0.f;
     float barVisibleTX = 0.f;
     double barLastActiveMsX = -1e9;
+    // 布局阶段实际为滚动条预留的独立槽宽/槽高（右缘纵轴 / 底缘横轴）
+    float reservedGutterV = 0.f;
+    float reservedGutterH = 0.f;
     bool animating = false;
     bool animatingX = false;
     bool barHovered = false;
     bool barHoveredX = false;
+    bool barDragging = false;
+    bool barDraggingX = false;
 };
 
 // 栅格容器专用冷数据（仅 LayoutKind::Grid 节点按需分配）

@@ -119,6 +119,7 @@ struct ScrollProps {
     std::function<void(float)> onScroll;
     bool showBar = true;
     float barOpacity = 1.f;              // 滚动条附加不透明度 [0, 1]
+    ScrollbarGutter gutter = ScrollbarGutter::Auto;  // 滚动条留槽策略（默认溢出时占宽不遮挡内容）
     // ---- 双轴滚动扩展 ----
     bool bothAxes = false;               // true 时同时支持纵向与横向滚动（优先于 axis）
     float offsetX = -1.f;                // >=0 受控横向偏移

@@ -29,6 +29,7 @@ struct VirtualListProps {
     // 可视区间变化回调（尾下标不含）；区间不变不重复上报
     std::function<void(size_t first, size_t last)> onVisibleRange;
     bool showBar = true;
+    ScrollbarGutter scrollbarGutter = ScrollbarGutter::Auto;  // 滚动条留槽策略（默认溢出时占宽不遮挡内容）
     Slot empty;            // 0 行时的空态；未提供时显示 Locale::noData 居中提示
 
     // ---- 变高测量 / 贴底锚定 / 粘性分组头扩展（全部默认关闭，零破坏兼容既有调用） ----

@@ -164,8 +164,9 @@ void finishDrag(DropEffect finalEffect, bool shift, bool ctrl, bool alt) {
 }
 
 float scrollViewportExtent(const detail::Node& n, bool horizontal) {
-    if (horizontal) return std::max(0.f, n.abs.w - n.mod.pad.horizontal());
-    return std::max(0.f, n.abs.h - n.mod.pad.vertical());
+    const detail::ScrollExt* sc = n.scrollExt();
+    if (horizontal) return std::max(0.f, n.abs.w - n.mod.pad.horizontal() - (sc ? sc->reservedGutterV : 0.f));
+    return std::max(0.f, n.abs.h - n.mod.pad.vertical() - (sc ? sc->reservedGutterH : 0.f));
 }
 
 float currentScrollOffset(const detail::Node& n, bool horizontal) {

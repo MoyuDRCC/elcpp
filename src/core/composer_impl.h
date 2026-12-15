@@ -205,6 +205,9 @@ Node* hitTest(Node& root, Point pt);
 Node* hitTestNode(Node& node, Point pt);
 // 滚动条命中：返回鼠标下最上层的滚动条宿主节点（outHorizontal=true 表示命中双轴横向滚动条）
 Node* scrollBarHit(Node& root, Point pt, bool* outHorizontal = nullptr);
+// 滚动条几何公共度量（layout/runtime/tree/input 共享；scrollBarGutterSize 已在 composer.h 声明）
+float scrollBarThumbWidth();
+float scrollBarHotSize();
 // 全链路统一坐标变换原语（tree.cpp）
 bool computeNodeTransform(const Node& n, const Rect& r, Mat3x2* out);
 Rect transformRectBounds(const Rect& r, const Mat3x2& m);

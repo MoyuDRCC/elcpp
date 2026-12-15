@@ -395,6 +395,7 @@ NodeRef Scroll(ScrollProps props, Modifier m, Slot content) {
     spec.scroll.onScroll = std::move(props.onScroll);
     spec.scroll.showBar = props.showBar;
     spec.scroll.barOpacity = props.barOpacity;
+    spec.scroll.gutter = props.gutter;
     spec.scroll.bothAxes = props.bothAxes;
     spec.scroll.offsetX = props.offsetX;
     spec.scroll.contentExtentX = props.contentExtentX;

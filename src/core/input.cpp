@@ -113,14 +113,20 @@ float inputScrollOffset(const Node& n, bool crossAxis, uint64_t epoch) {
     return controlled;
 }
 
-// 视口主轴长度（去掉内边距）
+// 视口主轴长度（去掉内边距与交叉轴滚动条预留槽）
 float viewportExtent(const Node& n) {
     const ScrollExt* sc = n.scrollExt();
     const bool vertical = !sc || sc->spec.bothAxes || sc->spec.axis == Orientation::Vertical;
-    return vertical ? std::max(0.f, n.abs.h - n.mod.pad.vertical())
-                    : std::max(0.f, n.abs.w - n.mod.pad.horizontal());
+    const float gutterH = sc ? sc->reservedGutterH : 0.f;
+    const float gutterV = sc ? sc->reservedGutterV : 0.f;
+    return vertical ? std::max(0.f, n.abs.h - n.mod.pad.vertical() - gutterH)
+                    : std::max(0.f, n.abs.w - n.mod.pad.horizontal() - gutterV);
 }
-float viewportExtentX(const Node& n) { return std::max(0.f, n.abs.w - n.mod.pad.horizontal()); }
+float viewportExtentX(const Node& n) {
+    const ScrollExt* sc = n.scrollExt();
+    const float gutterV = sc ? sc->reservedGutterV : 0.f;
+    return std::max(0.f, n.abs.w - n.mod.pad.horizontal() - gutterV);
+}
 
 // 命中的节点若不可聚焦，向上找最近的可聚焦祖先
 Node* focusableFrom(Node* n) {
@@ -586,6 +592,14 @@ void View::beginScrollBarPress(Node* bar, bool horizontal, Point p) {
     scrollBarDragging_ = true;
     scrollBarAnchor_ = axis;
     scrollBarStartOffset_ = inputScrollOffset(*bar, useDualX, scrollInputEpoch_);
+    if (useDualX) {
+        sc->barDraggingX = true;
+        sc->barLastActiveMsX = animationNowMs();
+    } else {
+        sc->barDragging = true;
+        sc->barLastActiveMs = animationNowMs();
+    }
+    markScrollBarPaintDirty(*this, bar, horizontal);
     // 指针捕获到滚动条宿主：拖动不惊动内容节点，松手也不会误点到拇指下面的控件
     captured_ = bar;
     captureButton_ = 0;
@@ -617,6 +631,16 @@ void View::dragScrollBar(Point p) {
 }
 
 void View::endScrollBarPress() {
+    if (scrollBar_) {
+        if (ScrollExt* sc = scrollBar_->scrollExt()) {
+            const double now = animationNowMs();
+            if (sc->barDragging) sc->barLastActiveMs = now;
+            if (sc->barDraggingX) sc->barLastActiveMsX = now;
+            sc->barDragging = false;
+            sc->barDraggingX = false;
+        }
+        markScrollBarPaintDirty(*this, scrollBar_, scrollBarHorizontal_);
+    }
     if (scrollBar_ && captured_ == scrollBar_) {
         captured_->setFlag(kNodePressed, false);
         captured_->state &= ~kActive;

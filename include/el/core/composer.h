@@ -83,6 +83,13 @@ struct GridSpec {
     uint16_t count = 0;
     float gap = 0.f;
 };
+// 滚动条留槽策略：控制滚动条占宽排布或悬浮覆盖
+enum class ScrollbarGutter : uint8_t {
+    Auto,     // 默认：溢出且 showBar=true 时为滚动条预留独立槽位，避免遮挡内容与抢占右侧点击
+    Stable,   // showBar=true 时始终预留槽位（对齐 CSS scrollbar-gutter: stable），显隐不引起内容回流
+    Overlay,  // 纯悬浮覆盖（不占布局空间）
+};
+
 // 滚动：offset >= 0 表示受控（虚拟列表用它），< 0 表示节点内部维护。
 // bothAxes=true 开启横纵双轴滚动：纵向走 offset/contentExtent/onScroll，横向走 offsetX/contentExtentX/onScrollX。
 struct ScrollSpec {
@@ -91,6 +98,7 @@ struct ScrollSpec {
     float contentExtent = 0.f;   // 受控时内容总长，用于滚动条与钳制
     bool showBar = true;
     float barOpacity = 1.f;      // 滚动条附加不透明度系数 [0, 1]（支持外部静音淡出）
+    ScrollbarGutter gutter = ScrollbarGutter::Auto;  // 滚动条布局留槽策略
     std::function<void(float)> onScroll;  // 受控模式下的偏移变更回调
     // 受控模式下的滚轮增量回调（deltaDip 像素增量 + 是否离散整格滚轮）：返回 true 表示已消费，false 继续冒泡给外层滚动容器
     std::function<bool(float deltaDip, bool discrete)> onWheel;
@@ -274,6 +282,8 @@ void requestSameFrameSettle();
 void registerMemoryTrimHook(void (*fn)(bool aggressive));
 // 诊断用：返回跨帧保留节点 Node 的静态字节占用
 size_t nodeByteSize();
+// 滚动条留槽尺寸（供布局与虚拟列表粘性头对齐滚动条独立槽宽）
+float scrollBarGutterSize();
 }
 // 主动触发当前窗口图形、文本与组件缓存裁剪（aggressive=false 保留当前热缓存）
 void trimWindowCaches(bool aggressive = false);

@@ -552,31 +552,116 @@ Size measureScroll(Node& n, const Constraints& parent) {
     const bool both = sc.spec.bothAxes;
     const bool vertical = both || sc.spec.axis == Orientation::Vertical;
     const bool row = !vertical;   // 主轴方向的"行"语义：竖向/双轴滚动的容器按列堆叠子节点
-    Constraints cc;
-    if (both) {
-        cc.minW = isFinite(c.maxW) ? subPad(c.maxW, n.mod.pad.horizontal()) : 0.f;
-        cc.maxW = kInfinity;
-        cc.maxH = kInfinity;
-    } else if (vertical) {
-        cc.maxW = subPad(c.maxW, n.mod.pad.horizontal());
-        cc.maxH = kInfinity;  // 内容在主轴上不受约束（11 L17）
-    } else {
-        cc.maxH = subPad(c.maxH, n.mod.pad.vertical());
-        cc.maxW = kInfinity;
-    }
+    const float padH = n.mod.pad.horizontal();
+    const float padV = n.mod.pad.vertical();
+    const float borderInset = (n.mod.set & kModBorder) ? std::max(0.f, n.mod.borderWidth) : 0.f;
+    const float barGutter = (sc.spec.showBar && sc.spec.gutter != ScrollbarGutter::Overlay)
+                                ? (scrollBarGutterSize() + borderInset)
+                                : 0.f;
+    const bool canReserveV = (both || vertical) && barGutter > 0.f &&
+                             (!isFinite(c.maxW) || subPad(c.maxW, padH) > barGutter * 2.f);
+    const bool canReserveH = (both || !vertical) && barGutter > 0.f &&
+                             (!isFinite(c.maxH) || subPad(c.maxH, padV) > barGutter * 2.f);
+    const bool fitMaxW = (n.mod.set & kModMaxWidth) && !(n.mod.set & (kModWidth | kModFillWidth));
+    const bool fitMaxH = (n.mod.set & kModMaxHeight) && !(n.mod.set & (kModHeight | kModFillHeight));
+
     float content = 0.f;
     float crossMax = 0.f;
-    for (auto& child : n.children) {
-        Constraints childCc = cc;
-        if (both && childCc.minW > 0.f) {
-            if (child->mod.set & kModWidth) childCc.minW = std::min(childCc.minW, std::max(0.f, child->mod.width));
-            if (child->mod.set & kModMaxWidth) childCc.minW = std::min(childCc.minW, std::max(0.f, child->mod.maxWidth));
+    float w = 0.f;
+    float h = 0.f;
+    float resV = 0.f;
+    float resH = 0.f;
+
+    auto runPass = [&](bool wantV, bool wantH) {
+        resV = (wantV && canReserveV) ? barGutter : 0.f;
+        resH = (wantH && canReserveH) ? barGutter : 0.f;
+        Constraints cc;
+        if (both) {
+            cc.minW = isFinite(c.maxW) ? subPad(c.maxW, padH + resV) : 0.f;
+            cc.maxW = kInfinity;
+            cc.maxH = kInfinity;
+        } else if (vertical) {
+            cc.maxW = subPad(c.maxW, padH + resV);
+            cc.maxH = kInfinity;  // 内容在主轴上不受约束（11 L17）
+        } else {
+            cc.maxH = subPad(c.maxH, padV + resH);
+            cc.maxW = kInfinity;
         }
-        const Size s = measureNode(*child, childCc);
-        child->frame = vertical ? Rect{ 0.f, content, s.w, s.h } : Rect{ content, 0.f, s.w, s.h };
-        content += mainOf(s, row);
-        crossMax = std::max(crossMax, crossOf(s, row));
+        content = 0.f;
+        crossMax = 0.f;
+        for (auto& child : n.children) {
+            Constraints childCc = cc;
+            if (both && childCc.minW > 0.f) {
+                if (child->mod.set & kModWidth) childCc.minW = std::min(childCc.minW, std::max(0.f, child->mod.width));
+                if (child->mod.set & kModMaxWidth) childCc.minW = std::min(childCc.minW, std::max(0.f, child->mod.maxWidth));
+            }
+            const Size s = measureNode(*child, childCc);
+            child->frame = vertical ? Rect{ 0.f, content, s.w, s.h } : Rect{ content, 0.f, s.w, s.h };
+            content += mainOf(s, row);
+            crossMax = std::max(crossMax, crossOf(s, row));
+        }
+        const float naturalW = (vertical ? crossMax : content) + padH + resV;
+        const float naturalH = (vertical ? content : crossMax) + padV + resH;
+        // 显式指定 maxWidth/maxHeight 且未指定 fixed/fill 时，按内容自然尺寸贴合上限（CSS max-height + overflow:auto 语义）
+        w = (n.mod.set & kModWidth)
+                ? n.mod.width
+                : ((isFinite(c.maxW) && !fitMaxW) ? c.maxW : naturalW);
+        h = (n.mod.set & kModHeight)
+                ? n.mod.height
+                : ((isFinite(c.maxH) && !fitMaxH) ? c.maxH : naturalH);
+        w = clampSize(w, c.minW, c.maxW);
+        h = clampSize(h, c.minH, c.maxH);
+    };
+
+    const bool boundedW = isFinite(c.maxW);
+    const bool boundedH = isFinite(c.maxH);
+    bool tryV = false;
+    bool tryH = false;
+    if (sc.spec.gutter == ScrollbarGutter::Stable) {
+        tryV = canReserveV;
+        tryH = canReserveH;
+    } else if (sc.spec.gutter == ScrollbarGutter::Auto && barGutter > 0.f) {
+        // 受控模式（如 VirtualList）内容总长已知，首遍即可精确判定是否需要留槽；非受控复用上帧结果避免重复测量
+        if (sc.spec.offset >= 0.f && sc.spec.contentExtent > 0.f) {
+            if (vertical && canReserveV && boundedH) {
+                const float maxHLimit = (n.mod.set & kModHeight) ? std::min(c.maxH, n.mod.height) : c.maxH;
+                tryV = sc.spec.contentExtent > std::max(0.f, maxHLimit - padV) + 0.5f;
+            } else if (!vertical && canReserveH && boundedW) {
+                const float maxWLimit = (n.mod.set & kModWidth) ? std::min(c.maxW, n.mod.width) : c.maxW;
+                tryH = sc.spec.contentExtent > std::max(0.f, maxWLimit - padH) + 0.5f;
+            }
+            if (both && canReserveH && boundedW && sc.spec.offsetX >= 0.f && sc.spec.contentExtentX > 0.f) {
+                const float maxWLimit = (n.mod.set & kModWidth) ? std::min(c.maxW, n.mod.width) : c.maxW;
+                tryH = sc.spec.contentExtentX > std::max(0.f, maxWLimit - padH - (tryV ? barGutter : 0.f)) + 0.5f;
+            }
+        } else {
+            tryV = canReserveV && boundedH && sc.reservedGutterV > 0.f;
+            tryH = canReserveH && boundedW && sc.reservedGutterH > 0.f;
+        }
     }
+
+    runPass(tryV, tryH);
+
+    // Auto 模式下若实际溢出状态与预测不一致，校准槽位（单轴最多补跑 1 遍，双轴联级最多 2 遍，绝不震荡）
+    if (sc.spec.gutter == ScrollbarGutter::Auto && barGutter > 0.f) {
+        const int maxFixups = both ? 2 : 1;
+        for (int pass = 0; pass < maxFixups; ++pass) {
+            const float effExtent = (sc.spec.offset >= 0.f && sc.spec.contentExtent > 0.f) ? sc.spec.contentExtent : content;
+            const float effExtentX = (both && sc.spec.offsetX >= 0.f && sc.spec.contentExtentX > 0.f)
+                                         ? sc.spec.contentExtentX
+                                         : crossMax;
+            const bool needV = canReserveV && boundedH && (effExtent > std::max(0.f, h - padV - resH) + 0.5f);
+            const bool needH = canReserveH && boundedW &&
+                               (both ? (effExtentX > std::max(0.f, w - padH - resV) + 0.5f)
+                                     : (effExtent > std::max(0.f, w - padH - resV) + 0.5f));
+            if (needV == (resV > 0.f) && needH == (resH > 0.f)) break;
+            runPass(needV, needH);
+        }
+    }
+
+    // 仅在对应主轴有界或非 Auto 模式下回写槽宽缓存，避免 growWeight 首次无界探针清零上帧稳态槽宽
+    if (sc.spec.gutter != ScrollbarGutter::Auto || boundedH) sc.reservedGutterV = resV;
+    if (sc.spec.gutter != ScrollbarGutter::Auto || boundedW) sc.reservedGutterH = resH;
     if (sc.spec.offset < 0.f || sc.spec.contentExtent <= 0.f) {
         sc.spec.contentExtent = content;
     }
@@ -584,27 +669,12 @@ Size measureScroll(Node& n, const Constraints& parent) {
         sc.spec.contentExtentX = crossMax;
     }
 
-    const float padH = n.mod.pad.horizontal();
-    const float padV = n.mod.pad.vertical();
-    const float naturalW = (vertical ? crossMax : content) + padH;
-    const float naturalH = (vertical ? content : crossMax) + padV;
-    // 显式指定 maxWidth/maxHeight 且未指定 fixed/fill 时，按内容自然尺寸贴合上限（CSS max-height + overflow:auto 语义）
-    const bool fitMaxW = (n.mod.set & kModMaxWidth) && !(n.mod.set & (kModWidth | kModFillWidth));
-    const bool fitMaxH = (n.mod.set & kModMaxHeight) && !(n.mod.set & (kModHeight | kModFillHeight));
-    float w = (n.mod.set & kModWidth)
-                  ? n.mod.width
-                  : ((isFinite(c.maxW) && !fitMaxW) ? c.maxW : naturalW);
-    float h = (n.mod.set & kModHeight)
-                  ? n.mod.height
-                  : ((isFinite(c.maxH) && !fitMaxH) ? c.maxH : naturalH);
-    w = clampSize(w, c.minW, c.maxW);
-    h = clampSize(h, c.minH, c.maxH);
     // 非受控模式下钳制滚动偏移，避免内容缩小时停留在越界位置。
     // 主轴无界时（如 Column 里 growWeight 的首次测量）"视口"就等于内容高，钳制会把偏移清成 0，
     // 且后续按最终尺寸重测也救不回来，所以只在主轴有界时钳制（11 §5）
-    const bool boundedMain = vertical ? isFinite(c.maxH) : isFinite(c.maxW);
+    const bool boundedMain = vertical ? boundedH : boundedW;
     if (sc.spec.offset < 0.f && boundedMain) {
-        const float viewport = vertical ? std::max(0.f, h - padV) : std::max(0.f, w - padH);
+        const float viewport = vertical ? std::max(0.f, h - padV - resH) : std::max(0.f, w - padH - resV);
         const float maxOff = std::max(0.f, sc.spec.contentExtent - viewport);
         const float clamped = std::clamp(sc.offset, 0.f, maxOff);
         sc.target = std::clamp(sc.target, 0.f, maxOff);
@@ -616,8 +686,8 @@ Size measureScroll(Node& n, const Constraints& parent) {
             }
         }
     }
-    if (both && sc.spec.offsetX < 0.f && isFinite(c.maxW)) {
-        const float viewportX = std::max(0.f, w - padH);
+    if (both && sc.spec.offsetX < 0.f && boundedW) {
+        const float viewportX = std::max(0.f, w - padH - resV);
         const float maxOffX = std::max(0.f, sc.spec.contentExtentX - viewportX);
         const float clampedX = std::clamp(sc.offsetX, 0.f, maxOffX);
         sc.targetX = std::clamp(sc.targetX, 0.f, maxOffX);

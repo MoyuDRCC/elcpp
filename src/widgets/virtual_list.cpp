@@ -800,6 +800,7 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
         scrollSpec.scroll.offset = scroll;  // 恒给非负值：引擎只回调，偏移统一由组件持有
         scrollSpec.scroll.contentExtent = content;
         scrollSpec.scroll.showBar = props.showBar;
+        scrollSpec.scroll.gutter = props.scrollbarGutter;
         scrollSpec.scroll.onScroll = [live](float value) {
             live->cancelProgrammaticNav();
             live->lastNotifiedStickMax = -1.f;
@@ -915,13 +916,19 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
             });
         });
 
-        // 粘性分组头覆盖层：始终贴在列表顶部，与正文卡片左右严格对齐，不拦截滚轮
+        // 粘性分组头覆盖层：始终贴在列表顶部，与正文卡片左右严格对齐，不拦截滚轮与滚动条
         if (hasPinnedHeader && props.item) {
             EmitSpec pinWrap{};
             pinWrap.kind = ComponentKind::Box;
             pinWrap.layout = LayoutKind::Column;
             pinWrap.hitTestable = false;
-            Emit(pinWrap, Modifier{}.fillMaxWidth().clipContent(true), [&] {
+            Modifier pinWrapMod = Modifier{}.fillMaxWidth().clipContent(true);
+            const bool hasRightGutter = props.showBar &&
+                                        (props.scrollbarGutter == ScrollbarGutter::Stable ||
+                                         (props.scrollbarGutter == ScrollbarGutter::Auto && ctx.viewport > 0.f &&
+                                          content > ctx.viewport + 0.5f));
+            if (hasRightGutter) pinWrapMod.padding(0.f, 0.f, detail::scrollBarGutterSize(), 0.f);
+            Emit(pinWrap, std::move(pinWrapMod), [&] {
                 Modifier pinMod = Modifier{}.fillMaxWidth().background(Tok::color(Tk::kColorBgPage));
                 if (!ctx.variableHeight) pinMod.fixedHeight(ctx.itemSize);
                 if (pinnedPushY != 0.f) pinMod.translate(0.f, pinnedPushY);

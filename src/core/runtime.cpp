@@ -18,6 +18,29 @@
 #include <exception>
 
 namespace el::detail {
+
+// 滚动条几何常量：轨道两端呼吸距、贴边留白与最短滑块长度
+constexpr float kScrollBarTrackInset = 4.f;
+constexpr float kScrollBarEdgeInset = 2.f;
+constexpr float kScrollBarThumbBase = 4.5f;
+constexpr float kScrollBarThumbMin = 28.f;
+
+float scrollBarThumbWidth() {
+    float w = kScrollBarThumbBase;
+    if (const TokenId widthTok = Theme::current().find("scrollbar.width"); widthTok != kInvalidToken) {
+        w = std::clamp(Tok::number(widthTok), 2.f, 10.f);
+    }
+    return w;
+}
+
+float scrollBarGutterSize() {
+    return scrollBarThumbWidth() + kScrollBarEdgeInset * 2.f;
+}
+
+float scrollBarHotSize() {
+    return std::max(10.f, scrollBarGutterSize() + 1.f);
+}
+
 namespace {
 
 std::vector<View*>& allViews() {
@@ -25,13 +48,7 @@ std::vector<View*>& allViews() {
     return list;
 }
 
-// 滚动条几何常量：轨道两端呼吸距、命中热区、拇指宽度与最短长度（11 §5）
-constexpr float kScrollBarInset = 4.f;
-constexpr float kScrollBarHot = 12.f;
-constexpr float kScrollBarThumbBase = 4.f;
-constexpr float kScrollBarThumbMin = 24.f;
-
-// 计算滚动条几何：绘制（tree.cpp）与命中（input.cpp）都只读这两个矩形，保证所见即可点
+// 计算滚动条几何：锚定容器外盒（扣 border 不扣 pad），绘制（tree.cpp）与命中（input.cpp）共用
 void computeScrollBar(Node& n) {
     ScrollExt* sc = (n.layout == LayoutKind::Scroll) ? n.scrollExt() : nullptr;
     if (!sc) return;
@@ -41,45 +58,44 @@ void computeScrollBar(Node& n) {
     sc->thumbX = Rect{};
     if (!sc->spec.showBar || sc->spec.barOpacity <= 0.01f) return;
 
-    const Rect viewport{ n.abs.x + n.mod.pad.l, n.abs.y + n.mod.pad.t,
-                         std::max(0.f, n.abs.w - n.mod.pad.horizontal()),
-                         std::max(0.f, n.abs.h - n.mod.pad.vertical()) };
-    if (viewport.w <= 0.f || viewport.h <= 0.f) return;
+    const float border = (n.mod.set & kModBorder) ? std::max(0.f, n.mod.borderWidth) : 0.f;
+    const Rect barBox{ n.abs.x + border, n.abs.y + border,
+                       std::max(0.f, n.abs.w - border * 2.f),
+                       std::max(0.f, n.abs.h - border * 2.f) };
+    if (barBox.w <= 0.f || barBox.h <= 0.f) return;
 
-    float thumbBase = kScrollBarThumbBase;
-    if (const TokenId widthTok = Theme::current().find("scrollbar.width"); widthTok != kInvalidToken) {
-        thumbBase = std::clamp(Tok::number(widthTok), 2.f, 12.f);
-    }
+    const float visibleH = std::max(0.f, n.abs.h - n.mod.pad.vertical() - sc->reservedGutterH);
+    const float visibleW = std::max(0.f, n.abs.w - n.mod.pad.horizontal() - sc->reservedGutterV);
+    const float thumbBase = scrollBarThumbWidth();
+    const float hot = scrollBarHotSize();
 
     auto calcBar = [&](bool vertical, float visible, float content, float offset, float endReserve,
                        Rect& outTrack, Rect& outThumb) {
-        if (visible <= 0.f || content <= visible) return;
-        const float trackLen = visible - kScrollBarInset * 2.f - endReserve;
-        if (trackLen <= 0.f) return;
-        const float thumbLen = std::clamp(trackLen * (visible / content), kScrollBarThumbMin, trackLen);
+        if (visible <= 0.f || content <= visible + 0.5f) return;
+        const float trackSpan = (vertical ? barBox.h : barBox.w) - kScrollBarTrackInset * 2.f - endReserve;
+        if (trackSpan <= 0.f) return;
+        const float thumbLen = std::clamp(trackSpan * (visible / content), kScrollBarThumbMin, trackSpan);
         const float ratio = std::clamp(offset / (content - visible), 0.f, 1.f);
-        const float pos = kScrollBarInset + ratio * (trackLen - thumbLen);
-        outTrack = vertical ? Rect{ viewport.right() - kScrollBarHot, viewport.y + kScrollBarInset,
-                                    kScrollBarHot, trackLen }
-                            : Rect{ viewport.x + kScrollBarInset, viewport.bottom() - kScrollBarHot,
-                                    trackLen, kScrollBarHot };
-        outThumb = vertical ? Rect{ viewport.right() - thumbBase - 3.f, viewport.y + pos,
+        const float pos = kScrollBarTrackInset + ratio * (trackSpan - thumbLen);
+        outTrack = vertical ? Rect{ barBox.right() - hot, barBox.y + kScrollBarTrackInset, hot, trackSpan }
+                            : Rect{ barBox.x + kScrollBarTrackInset, barBox.bottom() - hot, trackSpan, hot };
+        outThumb = vertical ? Rect{ barBox.right() - thumbBase - kScrollBarEdgeInset, barBox.y + pos,
                                     thumbBase, thumbLen }
-                            : Rect{ viewport.x + pos, viewport.bottom() - thumbBase - 3.f,
+                            : Rect{ barBox.x + pos, barBox.bottom() - thumbBase - kScrollBarEdgeInset,
                                     thumbLen, thumbBase };
     };
 
     if (sc->spec.bothAxes) {
-        const bool needV = sc->spec.contentExtent > viewport.h;
-        const bool needH = sc->spec.contentExtentX > viewport.w;
-        const float cornerGap = (needV && needH) ? kScrollBarHot : 0.f;
-        if (needV) calcBar(true, viewport.h, sc->spec.contentExtent, sc->offset, cornerGap, sc->track, sc->thumb);
-        if (needH) calcBar(false, viewport.w, sc->spec.contentExtentX, sc->offsetX, cornerGap, sc->trackX, sc->thumbX);
+        const bool needV = sc->spec.contentExtent > visibleH + 0.5f;
+        const bool needH = sc->spec.contentExtentX > visibleW + 0.5f;
+        const float cornerGap = (needV && needH) ? scrollBarGutterSize() : 0.f;
+        if (needV) calcBar(true, visibleH, sc->spec.contentExtent, sc->offset, cornerGap, sc->track, sc->thumb);
+        if (needH) calcBar(false, visibleW, sc->spec.contentExtentX, sc->offsetX, cornerGap, sc->trackX, sc->thumbX);
         return;
     }
 
     const bool vertical = sc->spec.axis == Orientation::Vertical;
-    const float visible = vertical ? viewport.h : viewport.w;
+    const float visible = vertical ? visibleH : visibleW;
     calcBar(vertical, visible, sc->spec.contentExtent, sc->offset, 0.f, sc->track, sc->thumb);
 }
 
@@ -1409,25 +1425,26 @@ void View::advanceTransitions(double nowMs) {
                     anyScrolled = true;
                     markNodePaintDirty(n, n.abs, 8.f);
                 }
-                // 滚动条自动淡入淡出与悬停宽窄过渡
-                auto stepBarFade = [&](const Rect& track, const Rect& thumb, bool hovered, bool anim, double lastActiveMs,
-                                       float& hoverT, float& visibleT) {
+                // 滚动条自动淡入淡出与悬停/拖拽宽窄过渡
+                auto stepBarFade = [&](const Rect& track, const Rect& thumb, bool hovered, bool dragging, bool anim,
+                                       double lastActiveMs, float& hoverT, float& visibleT) {
                     if (thumb.w <= 0.f) return;
                     const Rect barRect = (track.w > 0.f && track.h > 0.f) ? track : thumb;
-                    stepScalar(hoverT, hovered ? 1.f : 0.f, 40.f, &n, barRect, 6.f);
+                    const bool active = hovered || dragging;
+                    stepScalar(hoverT, active ? 1.f : 0.f, active ? 32.f : 55.f, &n, barRect, 6.f);
                     const double elapsed = nowMs - lastActiveMs;
-                    const bool keepVisible = hovered || anim || (elapsed >= 0.0 && elapsed < 1100.0);
-                    stepScalar(visibleT, keepVisible ? 1.f : 0.f, keepVisible ? 38.f : 150.f, &n, barRect, 6.f);
-                    if (keepVisible && !hovered && !anim) {
-                        const double remain = 1100.0 - elapsed;
+                    const bool keepVisible = active || anim || (elapsed >= 0.0 && elapsed < 900.0);
+                    stepScalar(visibleT, keepVisible ? 1.f : 0.f, keepVisible ? 36.f : 180.f, &n, barRect, 6.f);
+                    if (keepVisible && !active && !anim) {
+                        const double remain = 900.0 - elapsed;
                         if (remain > 0.0 && (soonestWakeMs < 0.0 || remain < soonestWakeMs)) soonestWakeMs = remain;
                     }
                 };
-                stepBarFade(sc->track, sc->thumb, sc->barHovered, sc->animating, sc->barLastActiveMs, sc->barHoverT,
-                            sc->barVisibleT);
+                stepBarFade(sc->track, sc->thumb, sc->barHovered, sc->barDragging, sc->animating, sc->barLastActiveMs,
+                            sc->barHoverT, sc->barVisibleT);
                 if (sc->spec.bothAxes) {
-                    stepBarFade(sc->trackX, sc->thumbX, sc->barHoveredX, sc->animatingX, sc->barLastActiveMsX,
-                                sc->barHoverTX, sc->barVisibleTX);
+                    stepBarFade(sc->trackX, sc->thumbX, sc->barHoveredX, sc->barDraggingX, sc->animatingX,
+                                sc->barLastActiveMsX, sc->barHoverTX, sc->barVisibleTX);
                 }
             }
         }
