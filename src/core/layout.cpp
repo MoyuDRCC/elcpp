@@ -662,7 +662,15 @@ Size measureScroll(Node& n, const Constraints& parent) {
             const bool needH = canReserveH && boundedW &&
                                (both ? (effExtentX > std::max(0.f, w - padH - resV) + 0.5f)
                                      : (effExtent > std::max(0.f, w - padH - resV) + 0.5f));
-            if (needV == (resV > 0.f) && needH == (resH > 0.f)) break;
+            if (needV == (resV > 0.f) && needH == (resH > 0.f)) {
+                // 双轴均留槽时检测去掉双槽后内容是否实际不溢出，打破 V↔H 互相挤压导致的永久死锁
+                if (both && resV > 0.f && resH > 0.f &&
+                    effExtent <= std::max(0.f, h - padV) + 0.5f &&
+                    effExtentX <= std::max(0.f, w - padH) + 0.5f) {
+                    runPass(false, false);
+                }
+                break;
+            }
             runPass(needV, needH);
         }
     }

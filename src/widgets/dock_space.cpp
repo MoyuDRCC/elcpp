@@ -87,12 +87,14 @@ void DockSpace(const DockSpaceProps& props, Modifier m) {
     }
 
     const Size observedSize = measuredSizeState.get();
+    bool hostMeasured = (observedSize.w > 10.f);
     Rect hostRect{ 0.f, 0.f, observedSize.w > 10.f ? observedSize.w : 800.f,
                    observedSize.h > 10.f ? observedSize.h : 480.f };
     if (hostRefHolder->valid()) {
         Rect measured{};
         if (nodeRect(*hostRefHolder, &measured) && measured.w > 10.f && measured.h > 10.f) {
             hostRect = measured;
+            hostMeasured = true;
         }
     }
     const Rect localViewport{ 0.f, 0.f, hostRect.w, hostRect.h };
@@ -728,8 +730,16 @@ void DockSpace(const DockSpaceProps& props, Modifier m) {
                             float& scrollX = ui.stripScrollX[pl.paneId.v];
 
                             uint64_t& prevActive = ui.lastActiveTabByPane[pl.paneId.v];
-                            if (pane->activeTab.v != prevActive && (props.flatChrome || props.ideaTabs) && maxScroll > 0.5f) {
-                                prevActive = pane->activeTab.v;
+                            float& prevStripW = ui.lastStripBoxWByPane[pl.paneId.v];
+                            const bool widthChanged = (prevStripW <= 0.5f || std::fabs(stripBoxW - prevStripW) > 1.f);
+                            const bool needReveal =
+                                (pane->activeTab.v != prevActive || widthChanged) &&
+                                (props.flatChrome || props.ideaTabs) && maxScroll > 0.5f;
+                            if (needReveal) {
+                                if (hostMeasured) {
+                                    prevActive = pane->activeTab.v;
+                                    prevStripW = stripBoxW;
+                                }
                                 float cx = (tabSlotGap > 0.f && dragCaretIdx == 0) ? tabSlotGap : 0.f;
                                 for (size_t i = 0; i < pane->tabs.size(); ++i) {
                                     if (i > 0) cx += tabSlotGap;
@@ -742,8 +752,9 @@ void DockSpace(const DockSpaceProps& props, Modifier m) {
                                     }
                                     cx += cw;
                                 }
-                            } else {
+                            } else if (hostMeasured) {
                                 prevActive = pane->activeTab.v;
+                                prevStripW = stripBoxW;
                             }
                             scrollX = std::clamp(scrollX, 0.f, maxScroll);
 

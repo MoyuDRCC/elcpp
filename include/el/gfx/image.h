@@ -71,6 +71,8 @@ public:
     virtual void release(ImageHandle handle) = 0;
     // 位图常驻字节预算（路径缓存与内存句柄共用一份）：超预算按 LRU 回收，默认 32MB
     virtual void setBudget(std::size_t bytes) = 0;
+    // 使指定路径的尺寸与位图缓存失效（磁盘图片被覆盖或用户手动重载时调用）
+    virtual void invalidate(const std::wstring& /*path*/) {}
 };
 
 // 当前窗口的图片缓存（随窗口的 Surface）；没有当前视图时 images() 断言、imagesOrNull() 返回空

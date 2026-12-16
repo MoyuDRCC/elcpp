@@ -91,6 +91,13 @@ public:
 
     ImageInfo info(const std::wstring& path) override { return entryFor(path).info; }
 
+    void invalidate(const std::wstring& path) override {
+        auto it = entries_.find(path);
+        if (it == entries_.end()) return;
+        discardBitmap(it->second);
+        entries_.erase(it);
+    }
+
     void beginFrame() override {
         ++frame_;
         // 本帧还没开始画：先把"上一帧（含）之前就没再出现"的位图按预算回收

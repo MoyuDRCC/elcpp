@@ -35,12 +35,19 @@ void emitFloatLayerNodes(const DockSpaceProps& props,
         ui.flashStartMs = now;
     }
 
-    // 推进正在进行的物理弹簧回弹动画
+    // 推进正在进行的物理弹簧回弹动画（单票据节流触发下一帧重组，避免并发定时链放大）
     if (ui.floatSettling.active) {
         if (!model->findPane(ui.floatSettling.paneId)) {
             ui.floatSettling.active = false;
-        } else if (stepFloatSpring(ui.floatSettling, now)) {
-            scheduleRedrawTick(1.0);
+        } else if (stepFloatSpring(ui.floatSettling, now) && !ui.floatSettlingTickArmed) {
+            ui.floatSettlingTickArmed = true;
+            std::weak_ptr<DockUiState> weakUi = uiPtr;
+            postDelayed(0.0, [weakUi, uiRevState]() mutable {
+                if (auto s = weakUi.lock()) {
+                    s->floatSettlingTickArmed = false;
+                }
+                if (uiRevState.valid()) uiRevState.set(uiRevState.peek() + 1);
+            });
         }
     }
 
@@ -60,13 +67,9 @@ void emitFloatLayerNodes(const DockSpaceProps& props,
         const Rect targetFr = clampFloatRectWithInset(fp->floatRect, floatViewport, topInset);
         const Rect fr = liveMove ? ui.floatLiveRect : (settlingThis ? ui.floatSettling.current : targetFr);
 
-        float flashAlpha = 0.f;
-        if (ui.activeFlashPane == fid && ui.flashStartMs > 0.0) {
-            const double elapsed = now - ui.flashStartMs;
-            if (elapsed >= 0.0 && elapsed < 600.0) {
-                flashAlpha = 1.f - ease(Easing::EaseInOut, static_cast<float>(elapsed / 600.0));
-                requestPaintFrame();
-            }
+        double flashStart = 0.0;
+        if (ui.activeFlashPane == fid && ui.flashStartMs > 0.0 && (now - ui.flashStartMs) < 600.0) {
+            flashStart = ui.flashStartMs;
         }
 
         auto fvis = std::make_shared<PaneChromeVisual>();
@@ -74,7 +77,7 @@ void emitFloatLayerNodes(const DockSpaceProps& props,
         fvis->isFloat = true;
         fvis->flatChrome = props.flatChrome;
         fvis->tabBarH = props.tabBarHeight;
-        fvis->flashAlpha = flashAlpha;
+        fvis->flashStartMs = flashStart;
 
         EmitSpec fspec;
         fspec.layout = LayoutKind::Column;
@@ -125,7 +128,8 @@ void emitFloatLayerNodes(const DockSpaceProps& props,
                                          desired.x += (e.windowPos.x - s.floatDragAnchor.x);
                                          desired.y += (e.windowPos.y - s.floatDragAnchor.y);
                                          const Rect legal = clampFloatRectWithInset(desired, floatViewport, topInset);
-                                         s.floatLiveRect = resistedFloatRect(desired, legal);
+                                         // 减弱动态效果模式下直接吸附合法边界，不做越界阻力与释放回弹
+                                         s.floatLiveRect = isReducedMotion() ? legal : resistedFloatRect(desired, legal);
                                          recordFloatSample(s.floatSamples, animationNowMs(), s.floatLiveRect);
                                          uiRevState.set(uiRevState.peek() + 1);
                                          e.stop();
@@ -142,8 +146,9 @@ void emitFloatLayerNodes(const DockSpaceProps& props,
                                          s.floatSamples.clear();
                                          if (!isCancelledPointerUp(e) && model->findPane(fid)) {
                                              model->moveFloatPane(fid, legal, true);
-                                             if (std::fabs(drawn.x - legal.x) > 0.5f ||
-                                                 std::fabs(drawn.y - legal.y) > 0.5f) {
+                                             if (!isReducedMotion() &&
+                                                 (std::fabs(drawn.x - legal.x) > 0.5f ||
+                                                  std::fabs(drawn.y - legal.y) > 0.5f)) {
                                                  startFloatSpring(s.floatSettling, fid, drawn, legal, vel);
                                              }
                                              if (onLayoutChanged) onLayoutChanged();

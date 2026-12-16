@@ -164,6 +164,13 @@ public:
 
     ImageInfo info(const std::wstring& path) override { return entryFor(path).info; }
 
+    void invalidate(const std::wstring& path) override {
+        auto it = entries_.find(path);
+        if (it == entries_.end()) return;
+        discardTex(it->second);
+        entries_.erase(it);
+    }
+
     void beginFrame() override {
         ++frame_;
         evictOverBudget();

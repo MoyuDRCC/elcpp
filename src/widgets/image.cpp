@@ -222,7 +222,7 @@ void drawImageNode(const void* raw, Canvas& c) {
 
     // 0. 静态 SVG 矢量文档（支持 inline svgContent 或 .svg 文件，高 DPI 下始终锐利无锯齿）
     if (v.media && v.media->svgDoc && v.media->svgDoc->valid()) {
-        c.fillRoundRect(box, v.radius, v.boxBg);
+        if (v.boxBg.a() > 0) c.fillRoundRect(box, v.radius, v.boxBg);
         if (v.radius > 0.f) c.pushRoundRectClip(box, v.radius);
         else c.pushClip(box);
         pushViewXform();
@@ -249,7 +249,7 @@ void drawImageNode(const void* raw, Canvas& c) {
             mc.gifHandle = store->createRgba(mc.gif.width, mc.gif.height, mc.gif.width * 4, f.rgba.data());
             mc.gifUploadedFrame = mc.gifFrame;
         }
-        c.fillRoundRect(box, v.radius, v.boxBg);
+        if (v.boxBg.a() > 0) c.fillRoundRect(box, v.radius, v.boxBg);
         if (v.radius > 0.f) c.pushRoundRectClip(box, v.radius);
         else c.pushClip(box);
         pushViewXform();
@@ -264,7 +264,7 @@ void drawImageNode(const void* raw, Canvas& c) {
 
     // 内存位图（EX-2）：尺寸随句柄给出，不走懒加载与路径解码；句柄失效（已释放）时留占位块
     if (v.handle.valid()) {
-        c.fillRoundRect(box, v.radius, v.boxBg);
+        if (v.boxBg.a() > 0) c.fillRoundRect(box, v.radius, v.boxBg);
         if (store == nullptr) return;
         const ImageFrame frame = fitImage(box, v.handle.width, v.handle.height, v.fit);
         const ImageRef bitmap = store->acquireHandle(v.handle);
@@ -288,7 +288,7 @@ void drawImageNode(const void* raw, Canvas& c) {
         }
     }
 
-    c.fillRoundRect(box, v.radius, v.boxBg);
+    if (v.boxBg.a() > 0) c.fillRoundRect(box, v.radius, v.boxBg);
     if (!active || store == nullptr) {
         if (!v.slotPlaceholder) drawImagePlaceholder(c, v);
         return;
@@ -466,7 +466,7 @@ void Image(const ImageProps& props, Modifier m) {
     vis->font = Tok::font(Tk::kFontBase);
     vis->font.size = Tok::number(Tk::kFontSizeXs);
     vis->font.lineHeight = 0.f;
-    vis->boxBg = Tok::color(Tk::kColorBgHover);
+    vis->boxBg = (m.set & kModBackground) ? m.bg : Tok::color(Tk::kColorBgHover);
     vis->placeholderFg = Tok::color(Tk::kColorTextPlaceholder);
     vis->errorFg = Tok::color(Tk::kColorTextSecondary);
     vis->maskColor = Tok::color(Tk::kColorMask).withAlpha(kPreviewMaskAlpha);

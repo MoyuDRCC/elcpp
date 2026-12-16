@@ -234,13 +234,14 @@ void drawDockOverlay(const void* vp, Canvas& c) {
     const Color accent = Tok::color(Tk::kColorPrimary);
     const bool dark = Theme::current().dark();
 
-    // 1. 重复揭示已显示停靠窗格的 600ms 内发光闪烁（对齐 SidebarRight.module.css）
+    // 1. 重复揭示已显示停靠窗格的 600ms 内发光闪烁（对齐 SidebarRight.module.css；减弱动态模式下稳态保持 600ms）
     if (ui.activeFlashPane.valid() && ui.flashStartMs > 0.0 && v.model) {
         const double elapsed = now - ui.flashStartMs;
         constexpr double kFlashDurationMs = 600.0;
-        if (!isReducedMotion() && elapsed >= 0.0 && elapsed < kFlashDurationMs) {
+        if (elapsed >= 0.0 && elapsed < kFlashDurationMs) {
+            const bool rm = isReducedMotion();
             const float raw = static_cast<float>(elapsed / kFlashDurationMs);
-            const float strength = 1.f - ease(Easing::EaseInOut, raw);
+            const float strength = rm ? 1.f : (1.f - ease(Easing::EaseInOut, raw));
             const Rect localVp{ 0.f, 0.f, v.bounds.w, v.bounds.h };
             const auto geom = v.model->computeLayout(localVp, v.handleThickness);
             for (const auto& pl : geom.dockedPanes) {
@@ -251,7 +252,11 @@ void drawDockOverlay(const void* vp, Canvas& c) {
                     break;
                 }
             }
-            requestPaintFrame();
+            if (rm) {
+                scheduleRedrawTick(std::max(16.0, kFlashDurationMs - elapsed + 8.0));
+            } else {
+                requestPaintFrame();
+            }
         }
     }
 
@@ -799,20 +804,34 @@ void drawPaneChrome(const void* vp, Canvas& c) {
         return;
     }
     if (v.isFloat && v.flatChrome) {
-        // 对齐 dockkit.module.css .float：大圆角抬起面板 + prominent 阴影 + 可选外发光闪烁
+        // 对齐 dockkit.module.css .float：大圆角抬起面板 + prominent 阴影 + 绘制期实时 600ms 外发光闪烁
         registerPaintOccluder(mapPaintRectToWindow(r));
         constexpr float kFloatRadius = 28.f;
+        float flashAlpha = 0.f;
+        if (v.flashStartMs > 0.0) {
+            const double elapsed = animationNowMs() - v.flashStartMs;
+            constexpr double kFlashDurationMs = 600.0;
+            if (elapsed >= 0.0 && elapsed < kFlashDurationMs) {
+                const bool rm = isReducedMotion();
+                flashAlpha = rm ? 1.f : (1.f - ease(Easing::EaseInOut, static_cast<float>(elapsed / kFlashDurationMs)));
+                if (rm) {
+                    scheduleRedrawTick(std::max(16.0, kFlashDurationMs - elapsed + 8.0));
+                } else {
+                    requestPaintFrame();
+                }
+            }
+        }
         c.drawShadow(r, kFloatRadius, 24.f, 0.f, 8.f, Color(dark ? 0x58000000u : 0x26000000u));
-        if (v.flashAlpha > 0.005f) {
-            const Color glow = (dark ? Color(0xFFFFFFFFu) : Tok::color(Tk::kColorPrimary)).withAlpha(0.45f * v.flashAlpha);
+        if (flashAlpha > 0.005f) {
+            const Color glow = (dark ? Color(0xFFFFFFFFu) : Tok::color(Tk::kColorPrimary)).withAlpha(0.45f * flashAlpha);
             c.drawShadow(r, kFloatRadius, 12.f, 0.f, 0.f, glow);
         }
         const Color floatBg = dark ? Color(0xFF232326u) : Color(0xFFFFFFFFu);
         const Color stroke = dark ? Color(0xFF3A3B40u) : Color(0xFFE2E5EAu);
         c.fillRoundRect(r, kFloatRadius, floatBg);
         c.strokeRoundRect(r, kFloatRadius,
-                          v.flashAlpha > 0.005f
-                              ? stroke.mix(dark ? Color(0xFFFFFFFFu) : Tok::color(Tk::kColorPrimary), v.flashAlpha * 0.65f)
+                          flashAlpha > 0.005f
+                              ? stroke.mix(dark ? Color(0xFFFFFFFFu) : Tok::color(Tk::kColorPrimary), flashAlpha * 0.65f)
                               : stroke,
                           1.f);
         return;

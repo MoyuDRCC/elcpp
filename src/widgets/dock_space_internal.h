@@ -78,14 +78,16 @@ struct DockUiState {
     // keepMounted 标签最近一次可见时的真实尺寸（隐藏移出屏幕时保持尺寸稳定）
     std::unordered_map<uint64_t, Size> lastKnownTabSizes;
 
-    // 按窗格记录的标签条横向滚动位置与最近激活标签（用于溢出滚动、24px 边缘淡出与自动滚入视口）
+    // 按窗格记录的标签条横向滚动位置、最近激活标签与上次测得可见条宽（用于溢出滚动、24px 边缘淡出与自动滚入视口）
     std::unordered_map<uint64_t, float> stripScrollX;
     std::unordered_map<uint64_t, uint64_t> lastActiveTabByPane;
+    std::unordered_map<uint64_t, float> lastStripBoxWByPane;
 
     // 重复揭示已显示标签时的 600ms 窗格内/外发光闪烁态
     uint64_t seenFlashSerial = 0;
     dock::PaneId activeFlashPane{};
     double flashStartMs = 0.0;
+    bool floatSettlingTickArmed = false;
 
     // 标签右键菜单状态
     dock::TabId ctxMenuTabId{};
@@ -155,7 +157,7 @@ struct PaneChromeVisual : VisualBase {
     bool islandsMode = false;
     float islandRadius = 10.f;
     float tabBarH = 34.f;
-    float flashAlpha = 0.f;  // 浮窗 600ms 外发光强度（0..1）
+    double flashStartMs = 0.0;  // 浮窗 600ms 外发光起始时间戳（>0 时在绘制期实时求值，避免停留在首帧）
 };
 
 struct SizeObserverVisual : VisualBase {
