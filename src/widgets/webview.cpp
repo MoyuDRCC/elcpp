@@ -203,6 +203,16 @@ void WebViewController::flushPendingToHost(WebViewHost* target) {
         hasPendingZoom_ = false;
         target->setZoomFactor(zoomFactor_);
     }
+    if (hasPendingVirtualViewport_) {
+        hasPendingVirtualViewport_ = false;
+        target->setVirtualViewport(virtualViewport_);
+    }
+
+    // CDP 覆写先于导航回放，确保冷启动首跳即携带目标设备 UA 与触摸能力
+    auto cdps = std::move(pendingCdpCalls_);
+    pendingCdpCalls_.clear();
+    for (auto& call : cdps) callDevToolsProtocol(call.method, call.paramsJson, std::move(call.onResult));
+
     if (hasPendingHtml_) {
         hasPendingHtml_ = false;
         if (onImperativeContent_) onImperativeContent_();
@@ -218,10 +228,6 @@ void WebViewController::flushPendingToHost(WebViewHost* target) {
     auto scripts = std::move(pendingScripts_);
     pendingScripts_.clear();
     for (auto& [script, cb] : scripts) evalJs(script, std::move(cb));
-
-    auto cdps = std::move(pendingCdpCalls_);
-    pendingCdpCalls_.clear();
-    for (auto& call : cdps) callDevToolsProtocol(call.method, call.paramsJson, std::move(call.onResult));
 
     auto messages = std::move(pendingMessages_);
     pendingMessages_.clear();
@@ -339,6 +345,19 @@ double WebViewController::zoomFactor() const {
     return host() ? host()->zoomFactor() : zoomFactor_;
 }
 
+void WebViewController::setVirtualViewport(const WebViewVirtualViewport& vp) {
+    virtualViewport_ = vp;
+    if (WebViewHost* h = host()) {
+        h->setVirtualViewport(virtualViewport_);
+    } else {
+        hasPendingVirtualViewport_ = true;
+    }
+}
+
+WebViewVirtualViewport WebViewController::virtualViewport() const {
+    return host() ? host()->virtualViewport() : virtualViewport_;
+}
+
 void WebViewController::openDevTools() {
     if (WebViewHost* h = host()) h->openDevTools();
 }
@@ -380,6 +399,7 @@ struct WebViewHolder : std::enable_shared_from_this<WebViewHolder> {
     std::wstring displayUrl;
     std::wstring lastError;
     double lastPropZoom = 1.0;
+    WebViewVirtualViewport lastPropVirtualViewport{};
 
     // 绘制期采集与帧末同步状态
     bool visibleProp = true;
@@ -393,6 +413,7 @@ struct WebViewHolder : std::enable_shared_from_this<WebViewHolder> {
     Rect lastWindowBounds{};
     Rect lastWindowClip{};
     float lastDpiScale = 1.f;
+    uint32_t paddingClickToken = 0;
     ImageHandle snapshotHandle{};
 
     std::function<void(const std::wstring&)> onUrlChanged;
@@ -489,6 +510,16 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
     if (r.empty()) return;
     // 无 Airspace 合成宿主：仅当 WebView 可见时在预乘 UI 层按圆角精准挖洞透出底层活网页，其余区域保持实底 ClearType
     if (h.visibleProp && host->available() && host->isCompositionMode()) {
+        const WebViewStageLayout st = computeWebViewStageLayout(r, host->virtualViewport());
+        if (st.emulated) {
+            // 虚拟视口居中舞台：绘制柔和阴影与 1px 边框，仅在居中舞台矩形内挖洞透出 GPU 缩放后的活网页
+            const float rad = std::max(0.f, v.cornerRadius);
+            const Color shadowCol = Theme::current().dark() ? Color(0x52000000u) : Color(0x1E0F172Au);
+            c.drawShadow(st.stageDip, rad, 14.f, 0.f, 4.f, shadowCol, true);
+            c.punchHole(st.stageDip, Corners(rad), 1.f);
+            c.strokeRoundRect(st.stageDip, rad, Tok::color(Tk::kColorBorderBase), 1.f);
+            return;
+        }
         c.punchHole(r, Corners(v.cornerRadius), 1.f);
         return;
     }
@@ -677,6 +708,7 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
             holder->boundController->unbindView(holder.get());
         }
         holder->boundController = props.controller;
+        holder->lastPropVirtualViewport = {};
         if (holder->boundController) {
             holder->localHost.reset();
             holder->boundController->ensureHost(currentWindow(), cfg, winTok);
@@ -709,6 +741,14 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
         if (std::fabs(props.zoomFactor - holder->lastPropZoom) > 1e-3) {
             holder->lastPropZoom = props.zoomFactor;
             host->setZoomFactor(props.zoomFactor);
+        }
+        if (props.virtualViewport != holder->lastPropVirtualViewport) {
+            holder->lastPropVirtualViewport = props.virtualViewport;
+            if (holder->boundController) {
+                holder->boundController->setVirtualViewport(props.virtualViewport);
+            } else {
+                host->setVirtualViewport(props.virtualViewport);
+            }
         }
 
         // 内容来源互斥同步：html 非空时优先渲染内联 HTML；html 为空时渲染 url，避免同时传入两者循环重载
@@ -848,7 +888,6 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
             const Rect bounds = holder->lastWindowBounds;
             const float scale = holder->lastDpiScale;
             if (e.type == EventType::PointerDown) {
-                h->setFocusFromHost(true, false);
                 InputEvent ie{};
                 ie.type = InputType::PointerDown;
                 ie.pos = e.windowPos;
@@ -856,7 +895,11 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
                 ie.ctrl = e.ctrl;
                 ie.shift = e.shift;
                 ie.alt = e.alt;
-                h->forwardPointerEvent(ie, bounds, scale);
+                if (!h->forwardPointerEvent(ie, bounds, scale)) {
+                    ++holder->paddingClickToken;
+                    return false;
+                }
+                h->setFocusFromHost(true, false);
                 e.stop();
                 return true;
             }
@@ -871,9 +914,12 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
                 ie.ctrl = e.ctrl;
                 ie.shift = e.shift;
                 ie.alt = e.alt;
-                h->forwardPointerEvent(ie, bounds, scale);
-                if (e.type == EventType::PointerUp) e.stop();
-                return e.type == EventType::PointerUp;
+                const bool forwarded = h->forwardPointerEvent(ie, bounds, scale);
+                if (e.type == EventType::PointerUp && forwarded) {
+                    e.stop();
+                    return true;
+                }
+                return false;
             }
             if (e.type == EventType::Wheel) {
                 // scrollToContainer=true 时不拦截滚轮，交由外层 Scroll 容器平滑滚动
@@ -893,7 +939,20 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
                 return false;
             }
             if (e.type == EventType::FocusIn) {
-                h->setFocusFromHost(true, false);
+                // 点击舞台外留白区不把焦点移入网页；若鼠标恰好停在留白区时按 Tab 聚焦则延迟一拍确认无紧随留白点击后正常移入
+                const WebViewStageLayout st = computeWebViewStageLayout(bounds, h->virtualViewport());
+                if (!st.emulated || st.stageDip.contains(e.windowPos) || !bounds.contains(e.windowPos)) {
+                    h->setFocusFromHost(true, false);
+                } else {
+                    const uint32_t tok = holder->paddingClickToken;
+                    postDelayed(0.0, [weak = holder->weak_from_this(), tok] {
+                        auto p = weak.lock();
+                        if (!p || p->paddingClickToken != tok) return;
+                        if (WebViewHost* live = p->activeHost(); live && live->available() && live->isCompositionMode()) {
+                            live->setFocusFromHost(true, false);
+                        }
+                    });
+                }
                 return false;
             }
             return false;

@@ -514,20 +514,69 @@ public:
         }
     }
 
+    void setVirtualViewport(const WebViewVirtualViewport& vp) override {
+        if (virtualViewport_ == vp) return;
+        virtualViewport_ = vp;
+        applyBoundsAndVisibility();
+        requestParentFrame();
+    }
+
+    WebViewVirtualViewport virtualViewport() const override { return virtualViewport_; }
+
     bool forwardPointerEvent(const InputEvent& ev, const Rect& dipBounds, float dpiScale) override {
         if (!compositionMode_ || !compController_ || !available_) return false;
         const float scale = std::max(1.f, dpiScale);
-        // WebView2 SendMouseInput 接收相对 WebView Bounds 左上角的物理像素坐标
-        POINT pt{
-            static_cast<LONG>(std::lround((ev.pos.x - dipBounds.x) * scale)),
-            static_cast<LONG>(std::lround((ev.pos.y - dipBounds.y) * scale)),
-        };
+        const WebViewStageLayout st = computeWebViewStageLayout(dipBounds, virtualViewport_);
+        const bool inStage = !st.emulated || st.stageDip.contains(ev.pos);
         COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
         if (ev.shift) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT);
         if (ev.ctrl) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL);
+        const bool anyBtn = (GetKeyState(VK_LBUTTON) < 0) || (GetKeyState(VK_RBUTTON) < 0) || (GetKeyState(VK_MBUTTON) < 0);
         if (GetKeyState(VK_LBUTTON) < 0) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON);
         if (GetKeyState(VK_RBUTTON) < 0) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON);
         if (GetKeyState(VK_MBUTTON) < 0) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON);
+
+        bool emitLeaveAfterUp = false;
+        if (ev.type == InputType::PointerDown) {
+            if (!inStage) return false;
+            stagePointerCaptured_ = true;
+            pointerInStage_ = true;
+        } else if (ev.type == InputType::PointerUp) {
+            if (!inStage && !stagePointerCaptured_) return false;
+            if (!anyBtn) {
+                stagePointerCaptured_ = false;
+                if (!inStage) {
+                    emitLeaveAfterUp = true;
+                    if (pointerInStage_) {
+                        pointerInStage_ = false;
+                        if (parent_) parent_->setCursor(CursorShape::Arrow);
+                    }
+                }
+            }
+        } else if (ev.type == InputType::PointerMove) {
+            if (!inStage && !stagePointerCaptured_) {
+                if (pointerInStage_) {
+                    pointerInStage_ = false;
+                    if (parent_) parent_->setCursor(CursorShape::Arrow);
+                    return SUCCEEDED(compController_->SendMouseInput(
+                        COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, keys, 0, POINT{ 0, 0 }));
+                }
+                return false;
+            }
+            if (inStage) pointerInStage_ = true;
+        } else if (ev.type == InputType::PointerLeave) {
+            // 舞台内拖拽超出控件边界时保持捕获，确保后续 PointerUp 仍送达 WebView2 而不粘滞按键
+            if (stagePointerCaptured_ && anyBtn) return false;
+            pointerInStage_ = false;
+            stagePointerCaptured_ = false;
+        }
+
+        // WebView2 SendMouseInput 接收相对虚拟视口左上角的逻辑物理像素坐标（按 GPU 缩放系数反算）
+        const float invDisplay = (st.displayScale > 1e-4f) ? (1.f / st.displayScale) : 1.f;
+        POINT pt{
+            static_cast<LONG>(std::lround((ev.pos.x - st.stageDip.x) * invDisplay * scale)),
+            static_cast<LONG>(std::lround((ev.pos.y - st.stageDip.y) * invDisplay * scale)),
+        };
 
         COREWEBVIEW2_MOUSE_EVENT_KIND kind = COREWEBVIEW2_MOUSE_EVENT_KIND_MOVE;
         switch (ev.type) {
@@ -551,15 +600,22 @@ public:
             default:
                 return false;
         }
-        return SUCCEEDED(compController_->SendMouseInput(kind, keys, 0, pt));
+        const bool ok = SUCCEEDED(compController_->SendMouseInput(kind, keys, 0, pt));
+        if (emitLeaveAfterUp) {
+            compController_->SendMouseInput(COREWEBVIEW2_MOUSE_EVENT_KIND_LEAVE, keys, 0, POINT{ 0, 0 });
+        }
+        return ok;
     }
 
     bool forwardWheelEvent(const InputEvent& ev, const Rect& dipBounds, float dpiScale) override {
         if (!compositionMode_ || !compController_ || !available_) return false;
         const float scale = std::max(1.f, dpiScale);
+        const WebViewStageLayout st = computeWebViewStageLayout(dipBounds, virtualViewport_);
+        if (st.emulated && !st.stageDip.contains(ev.pos)) return false;
+        const float invDisplay = (st.displayScale > 1e-4f) ? (1.f / st.displayScale) : 1.f;
         POINT pt{
-            static_cast<LONG>(std::lround((ev.pos.x - dipBounds.x) * scale)),
-            static_cast<LONG>(std::lround((ev.pos.y - dipBounds.y) * scale)),
+            static_cast<LONG>(std::lround((ev.pos.x - st.stageDip.x) * invDisplay * scale)),
+            static_cast<LONG>(std::lround((ev.pos.y - st.stageDip.y) * invDisplay * scale)),
         };
         COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
         if (ev.shift) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT);
@@ -594,15 +650,25 @@ public:
     double zoomFactor() const override { return zoomFactor_; }
 
     void setBounds(const Rect& dipRect, const Rect& clipDipRect, float dpiScale) override {
+        const float nextDpi = std::max(1.f, dpiScale);
+        if (bounds_.x == dipRect.x && bounds_.y == dipRect.y && bounds_.w == dipRect.w && bounds_.h == dipRect.h &&
+            clip_.x == clipDipRect.x && clip_.y == clipDipRect.y && clip_.w == clipDipRect.w && clip_.h == clipDipRect.h &&
+            std::fabs(dpi_ - nextDpi) < 1e-4f) {
+            return;
+        }
         bounds_ = dipRect;
         clip_ = clipDipRect;
-        dpi_ = std::max(1.f, dpiScale);
+        dpi_ = nextDpi;
         applyBoundsAndVisibility();
     }
 
     void setVisible(bool visible) override {
-        if (visible_ == visible && !controller_) return;
+        if (visible_ == visible) return;
         visible_ = visible;
+        if (!visible_) {
+            pointerInStage_ = false;
+            stagePointerCaptured_ = false;
+        }
         applyBoundsAndVisibility();
     }
 
@@ -655,7 +721,13 @@ public:
     void reload() override {
         if (webview_) {
             if (activeNavigationId_) supersededNavId_ = activeNavigationId_;
-            webview_->Reload();
+            const HRESULT hr = webview_->Reload();
+            if (FAILED(hr)) {
+                supersededNavId_.reset();
+                if (cb_.onNavigationCompleted) {
+                    cb_.onNavigationCompleted(pendingUrl_, false, static_cast<int>(hr), L"刷新页面失败");
+                }
+            }
         } else if (!pendingUrl_.empty()) {
             navigate(pendingUrl_);
         }
@@ -926,8 +998,15 @@ private:
         if (slotVisual_) {
             compController_->put_RootVisualTarget(slotVisual_);
             if (dcompDevice_ && SUCCEEDED(dcompDevice_->CreateRectangleClip(&dcompClip_)) && dcompClip_) {
+                // 新建 RectangleClip 默认范围为无穷大，先归零并清除脏缓存标志以防后台页签未裁剪串画
+                dcompClip_->SetLeft(0.f);
+                dcompClip_->SetTop(0.f);
+                dcompClip_->SetRight(0.f);
+                dcompClip_->SetBottom(0.f);
                 slotVisual_->SetClip(dcompClip_);
             }
+            dcompStateValid_ = false;
+            lastDcompShown_ = false;
             if (cfg_.surface) cfg_.surface->commitCompositionUnderlay();
         }
 
@@ -937,6 +1016,7 @@ private:
             [this, weakAlive](ICoreWebView2CompositionController* sender, IUnknown*) -> HRESULT {
                 auto g = weakAlive.lock();
                 if (!g || !g->alive || !sender || !parent_) return S_OK;
+                if (!hwndShown_ || (!pointerInStage_ && !stagePointerCaptured_)) return S_OK;
                 UINT32 cid = 0;
                 if (SUCCEEDED(sender->get_SystemCursorId(&cid))) {
                     CursorShape shape = CursorShape::Arrow;
@@ -1020,12 +1100,13 @@ private:
         // 默认先置隐藏，避免离屏后台控制器持续合成；由 applyBoundsAndVisibility 统一决策显隐
         controller_->put_IsVisible(FALSE);
         ctrlVisible_ = false;
-        // 后台/未挂载视口时预置标准 1280x800 逻辑视口（按父窗口 DPI/96 换算物理像素），避免 HiDPI 下坍缩或溢出
+        // 后台/未挂载视口时预置虚拟视口或标准 1280x800 逻辑视口（按父窗口 DPI/96 换算物理像素），避免 HiDPI 下坍缩或溢出
         if (bounds_.w < 2.f || bounds_.h < 2.f) {
-            const float rawDpi = (parent_ && parent_->dpi() > 0.f) ? parent_->dpi() : 96.f;
-            const float initScale = std::clamp(rawDpi > 10.f ? (rawDpi / 96.f) : rawDpi, 1.f, 4.f);
-            const int pw = static_cast<int>(std::lround(1280.f * initScale));
-            const int ph = static_cast<int>(std::lround(800.f * initScale));
+            const float initScale = parentDpiScale();
+            const float initW = virtualViewport_.active() ? static_cast<float>(virtualViewport_.width) : 1280.f;
+            const float initH = virtualViewport_.active() ? static_cast<float>(virtualViewport_.height) : 800.f;
+            const int pw = static_cast<int>(std::lround(initW * initScale));
+            const int ph = static_cast<int>(std::lround(initH * initScale));
             RECT defRc{ 0, 0, pw, ph };
             controller_->put_Bounds(defRc);
             lastCtrlX_ = 0;
@@ -1035,11 +1116,17 @@ private:
         }
         applyBoundsAndVisibility();
 
-        // 回放就绪前排队的虚拟域名映射、导航内容、脚本、CDP 调用与消息
+        // 回放就绪前排队的虚拟域名映射、CDP 覆写、导航内容、脚本与消息（CDP 须早于导航确保首跳携带仿真 UA）
         for (const auto& [hostName, folderPath] : pendingVirtualHosts_) {
             applyVirtualHostMapping(hostName, folderPath);
         }
         pendingVirtualHosts_.clear();
+
+        auto cdpCalls = std::move(pendingCdpCalls_);
+        pendingCdpCalls_.clear();
+        for (auto& call : cdpCalls) {
+            callDevToolsProtocol(call.method, call.params, std::move(call.cb));
+        }
 
         if (!pendingUrl_.empty()) {
             const HRESULT navHr = webview_->Navigate(pendingUrl_.c_str());
@@ -1056,12 +1143,6 @@ private:
         auto scripts = std::move(pendingScripts_);
         pendingScripts_.clear();
         for (auto& [script, cb] : scripts) evalJs(script, std::move(cb));
-
-        auto cdpCalls = std::move(pendingCdpCalls_);
-        pendingCdpCalls_.clear();
-        for (auto& call : cdpCalls) {
-            callDevToolsProtocol(call.method, call.params, std::move(call.cb));
-        }
 
         auto messages = std::move(pendingMessages_);
         pendingMessages_.clear();
@@ -1322,50 +1403,107 @@ private:
         if (cb_.onNavStateChanged) cb_.onNavStateChanged(canGoBack_, canGoForward_, loading_);
     }
 
+    float parentDpiScale() const {
+        const float rawDpi = (parent_ && parent_->dpi() > 0.f) ? parent_->dpi() : 96.f;
+        return std::clamp(rawDpi / 96.f, 1.f, 4.f);
+    }
+
     void applyBoundsAndVisibility() {
         const Rect effectiveClip = clip_.empty() ? bounds_ : clip_;
-        const Rect vis = bounds_.intersect(effectiveClip);
-        const bool showNow = available_ && visible_ && vis.w >= 2.f && vis.h >= 2.f &&
-                             vis.x > -10000.f && vis.y > -10000.f;
 
         if (compositionMode_) {
             if (!parentHwnd_ || !IsWindow(parentHwnd_)) return;
-            const int fx = static_cast<int>(std::lround(bounds_.x * dpi_));
-            const int fy = static_cast<int>(std::lround(bounds_.y * dpi_));
-            const int fw = std::max(1, static_cast<int>(std::lround(bounds_.w * dpi_)));
-            const int fh = std::max(1, static_cast<int>(std::lround(bounds_.h * dpi_)));
+            const WebViewStageLayout st = computeWebViewStageLayout(bounds_, virtualViewport_);
+            const Rect stageVis = st.stageDip.intersect(effectiveClip);
+            const bool stageShow = available_ && visible_ && stageVis.w >= 2.f && stageVis.h >= 2.f &&
+                                   stageVis.x > -10000.f && stageVis.y > -10000.f;
+            const float effDpi = stageShow ? std::max(1.f, dpi_) : parentDpiScale();
+            const float targetDipW = virtualViewport_.active()
+                                         ? static_cast<float>(virtualViewport_.width)
+                                         : (bounds_.w >= 2.f ? bounds_.w : 1280.f);
+            const float targetDipH = virtualViewport_.active()
+                                         ? static_cast<float>(virtualViewport_.height)
+                                         : (bounds_.h >= 2.f ? bounds_.h : 800.f);
+            const int logicalW = std::max(1, static_cast<int>(std::lround(targetDipW * effDpi)));
+            const int logicalH = std::max(1, static_cast<int>(std::lround(targetDipH * effDpi)));
 
-            if (showNow) {
-                if (controller_ && (fx != lastCtrlX_ || fy != lastCtrlY_ || fw != lastCtrlW_ || fh != lastCtrlH_)) {
-                    lastCtrlX_ = fx;
-                    lastCtrlY_ = fy;
-                    lastCtrlW_ = fw;
-                    lastCtrlH_ = fh;
-                    RECT cr{ fx, fy, fx + fw, fy + fh };
+            if (stageShow) {
+                const int stageFx = static_cast<int>(std::lround(st.stageDip.x * effDpi));
+                const int stageFy = static_cast<int>(std::lround(st.stageDip.y * effDpi));
+                if (controller_ && (stageFx != lastCtrlX_ || stageFy != lastCtrlY_ ||
+                                    logicalW != lastCtrlW_ || logicalH != lastCtrlH_)) {
+                    lastCtrlX_ = stageFx;
+                    lastCtrlY_ = stageFy;
+                    lastCtrlW_ = logicalW;
+                    lastCtrlH_ = logicalH;
+                    RECT cr{ stageFx, stageFy, stageFx + logicalW, stageFy + logicalH };
                     controller_->put_Bounds(cr);
                 }
-                if (dcompClip_) {
-                    const float vl = vis.x * dpi_;
-                    const float vt = vis.y * dpi_;
-                    const float vr = vis.right() * dpi_;
-                    const float vb = vis.bottom() * dpi_;
-                    const float rad = std::min(cornerRadiusDip_ * dpi_, std::min(vis.w, vis.h) * dpi_ * 0.5f);
-                    dcompClip_->SetLeft(vl);
-                    dcompClip_->SetTop(vt);
-                    dcompClip_->SetRight(vr);
-                    dcompClip_->SetBottom(vb);
-                    dcompClip_->SetTopLeftRadiusX(rad);
-                    dcompClip_->SetTopLeftRadiusY(rad);
-                    dcompClip_->SetTopRightRadiusX(rad);
-                    dcompClip_->SetTopRightRadiusY(rad);
-                    dcompClip_->SetBottomLeftRadiusX(rad);
-                    dcompClip_->SetBottomLeftRadiusY(rad);
-                    dcompClip_->SetBottomRightRadiusX(rad);
-                    dcompClip_->SetBottomRightRadiusY(rad);
+                const float invScale = (st.displayScale > 1e-4f) ? (1.f / st.displayScale) : 1.f;
+                const float vl = std::clamp((stageVis.x * effDpi - static_cast<float>(stageFx)) * invScale,
+                                            0.f, static_cast<float>(logicalW));
+                const float vt = std::clamp((stageVis.y * effDpi - static_cast<float>(stageFy)) * invScale,
+                                            0.f, static_cast<float>(logicalH));
+                const float vr = std::clamp((stageVis.right() * effDpi - static_cast<float>(stageFx)) * invScale,
+                                            vl, static_cast<float>(logicalW));
+                const float vb = std::clamp((stageVis.bottom() * effDpi - static_cast<float>(stageFy)) * invScale,
+                                            vt, static_cast<float>(logicalH));
+                const float rad = std::min((cornerRadiusDip_ * effDpi) * invScale,
+                                           std::min(vr - vl, vb - vt) * 0.5f);
+
+                // 仅当 DComp 几何/变换/可见态实际变化时提交合成树，消除 60fps 动画期每帧冗余 Commit
+                const bool dcompDirty =
+                    !dcompStateValid_ || !lastDcompShown_ || stageFx != lastDcompFx_ || stageFy != lastDcompFy_ ||
+                    std::fabs(st.displayScale - lastDcompScale_) > 1e-5f ||
+                    std::fabs(vl - lastClipL_) > 0.05f || std::fabs(vt - lastClipT_) > 0.05f ||
+                    std::fabs(vr - lastClipR_) > 0.05f || std::fabs(vb - lastClipB_) > 0.05f ||
+                    std::fabs(rad - lastClipRad_) > 0.05f;
+                if (dcompDirty) {
+                    if (slotVisual_) {
+                        const float dispScale = st.displayScale;
+                        D2D_MATRIX_3X2_F mat{};
+                        mat._11 = dispScale;
+                        mat._12 = 0.f;
+                        mat._21 = 0.f;
+                        mat._22 = dispScale;
+                        mat._31 = static_cast<float>(stageFx);
+                        mat._32 = static_cast<float>(stageFy);
+                        slotVisual_->SetOffsetX(0.f);
+                        slotVisual_->SetOffsetY(0.f);
+                        slotVisual_->SetTransform(mat);
+                        slotVisual_->SetBitmapInterpolationMode(
+                            dispScale < 0.999f ? DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR
+                                               : DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                    }
+                    if (dcompClip_) {
+                        // DirectComposition 的 Clip 定义在变换前局部坐标系内，随 SetTransform 一同缩放和平移
+                        dcompClip_->SetLeft(vl);
+                        dcompClip_->SetTop(vt);
+                        dcompClip_->SetRight(vr);
+                        dcompClip_->SetBottom(vb);
+                        dcompClip_->SetTopLeftRadiusX(rad);
+                        dcompClip_->SetTopLeftRadiusY(rad);
+                        dcompClip_->SetTopRightRadiusX(rad);
+                        dcompClip_->SetTopRightRadiusY(rad);
+                        dcompClip_->SetBottomLeftRadiusX(rad);
+                        dcompClip_->SetBottomLeftRadiusY(rad);
+                        dcompClip_->SetBottomRightRadiusX(rad);
+                        dcompClip_->SetBottomRightRadiusY(rad);
+                    }
+                    dcompStateValid_ = true;
+                    lastDcompShown_ = true;
+                    lastDcompFx_ = stageFx;
+                    lastDcompFy_ = stageFy;
+                    lastDcompScale_ = st.displayScale;
+                    lastClipL_ = vl;
+                    lastClipT_ = vt;
+                    lastClipR_ = vr;
+                    lastClipB_ = vb;
+                    lastClipRad_ = rad;
+                    if (cfg_.surface) cfg_.surface->commitCompositionUnderlay();
                 }
                 hwndShown_ = true;
                 syncControllerVisibility();
-                if (cfg_.surface) cfg_.surface->commitCompositionUnderlay();
 
                 if (controller_) {
                     POINT curOrigin{ 0, 0 };
@@ -1380,22 +1518,44 @@ private:
                 if (uiaProvider_) {
                     POINT org{ 0, 0 };
                     ClientToScreen(parentHwnd_, &org);
-                    RECT scr{ org.x + static_cast<LONG>(std::lround(vis.x * dpi_)),
-                              org.y + static_cast<LONG>(std::lround(vis.y * dpi_)),
-                              org.x + static_cast<LONG>(std::lround(vis.right() * dpi_)),
-                              org.y + static_cast<LONG>(std::lround(vis.bottom() * dpi_)) };
-                    elc::a11yRegisterEmbeddedProvider(parentHwnd_, this, uiaProvider_, scr, true);
+                    RECT scr{ org.x + static_cast<LONG>(std::lround(stageVis.x * effDpi)),
+                              org.y + static_cast<LONG>(std::lround(stageVis.y * effDpi)),
+                              org.x + static_cast<LONG>(std::lround(stageVis.right() * effDpi)),
+                              org.y + static_cast<LONG>(std::lround(stageVis.bottom() * effDpi)) };
+                    if (!lastUiaVisible_ || scr.left != lastUiaRect_.left || scr.top != lastUiaRect_.top ||
+                        scr.right != lastUiaRect_.right || scr.bottom != lastUiaRect_.bottom) {
+                        lastUiaVisible_ = true;
+                        lastUiaRect_ = scr;
+                        elc::a11yRegisterEmbeddedProvider(parentHwnd_, this, uiaProvider_, scr, true);
+                    }
                 }
             } else {
                 hwndShown_ = false;
-                syncControllerVisibility();
-                if (dcompClip_) {
-                    dcompClip_->SetLeft(0.f);
-                    dcompClip_->SetTop(0.f);
-                    dcompClip_->SetRight(0.f);
-                    dcompClip_->SetBottom(0.f);
+                pointerInStage_ = false;
+                stagePointerCaptured_ = false;
+                // 离屏/收起态统一同步目标逻辑尺寸（仿真态为虚拟宽高，自适应态恢复上次宿主尺寸或标准 1280x800）
+                if (controller_ && (0 != lastCtrlX_ || 0 != lastCtrlY_ ||
+                                    logicalW != lastCtrlW_ || logicalH != lastCtrlH_)) {
+                    lastCtrlX_ = 0;
+                    lastCtrlY_ = 0;
+                    lastCtrlW_ = logicalW;
+                    lastCtrlH_ = logicalH;
+                    RECT cr{ 0, 0, logicalW, logicalH };
+                    controller_->put_Bounds(cr);
                 }
-                if (cfg_.surface) cfg_.surface->commitCompositionUnderlay();
+                syncControllerVisibility();
+                if (!dcompStateValid_ || lastDcompShown_) {
+                    if (dcompClip_) {
+                        dcompClip_->SetLeft(0.f);
+                        dcompClip_->SetTop(0.f);
+                        dcompClip_->SetRight(0.f);
+                        dcompClip_->SetBottom(0.f);
+                        dcompStateValid_ = true;
+                        lastDcompShown_ = false;
+                        lastClipL_ = lastClipT_ = lastClipR_ = lastClipB_ = lastClipRad_ = 0.f;
+                        if (cfg_.surface) cfg_.surface->commitCompositionUnderlay();
+                    }
+                }
                 if (controller_) {
                     POINT curOrigin{ 0, 0 };
                     ClientToScreen(parentHwnd_, &curOrigin);
@@ -1406,25 +1566,32 @@ private:
                         controller_->NotifyParentWindowPositionChanged();
                     }
                 }
-                if (uiaProvider_) {
-                    RECT emptyRc{};
-                    elc::a11yRegisterEmbeddedProvider(parentHwnd_, this, uiaProvider_, emptyRc, false);
+                if (uiaProvider_ && lastUiaVisible_) {
+                    lastUiaVisible_ = false;
+                    lastUiaRect_ = RECT{};
+                    elc::a11yRegisterEmbeddedProvider(parentHwnd_, this, uiaProvider_, lastUiaRect_, false);
                 }
             }
             return;
         }
 
         if (!childHwnd_ || !IsWindow(childHwnd_)) return;
-        if (showNow) {
+        const WebViewStageLayout hwndStage = computeWebViewStageLayout(bounds_, virtualViewport_);
+        const bool hwndFitStage = virtualViewport_.active() && hwndStage.displayScale >= 0.999f;
+        const Rect hwndLogicRect = hwndFitStage ? hwndStage.stageDip : bounds_;
+        const Rect hwndVis = hwndLogicRect.intersect(effectiveClip);
+        const bool hwndShowNow = available_ && visible_ && hwndVis.w >= 2.f && hwndVis.h >= 2.f &&
+                                 hwndVis.x > -10000.f && hwndVis.y > -10000.f;
+        if (hwndShowNow) {
             // 宿主子窗口按可视裁剪区定位，WebView2 控制器按完整逻辑矩形相对偏移：实现平滑滚动裁剪且不重排网页
-            const int vx = static_cast<int>(std::lround(vis.x * dpi_));
-            const int vy = static_cast<int>(std::lround(vis.y * dpi_));
-            const int vw = std::max(1, static_cast<int>(std::lround(vis.w * dpi_)));
-            const int vh = std::max(1, static_cast<int>(std::lround(vis.h * dpi_)));
-            const int fx = static_cast<int>(std::lround(bounds_.x * dpi_));
-            const int fy = static_cast<int>(std::lround(bounds_.y * dpi_));
-            const int fw = std::max(1, static_cast<int>(std::lround(bounds_.w * dpi_)));
-            const int fh = std::max(1, static_cast<int>(std::lround(bounds_.h * dpi_)));
+            const int vx = static_cast<int>(std::lround(hwndVis.x * dpi_));
+            const int vy = static_cast<int>(std::lround(hwndVis.y * dpi_));
+            const int vw = std::max(1, static_cast<int>(std::lround(hwndVis.w * dpi_)));
+            const int vh = std::max(1, static_cast<int>(std::lround(hwndVis.h * dpi_)));
+            const int fx = static_cast<int>(std::lround(hwndLogicRect.x * dpi_));
+            const int fy = static_cast<int>(std::lround(hwndLogicRect.y * dpi_));
+            const int fw = std::max(1, static_cast<int>(std::lround(hwndLogicRect.w * dpi_)));
+            const int fh = std::max(1, static_cast<int>(std::lround(hwndLogicRect.h * dpi_)));
             const int cx = fx - vx;
             const int cy = fy - vy;
 
@@ -1449,6 +1616,25 @@ private:
                 syncControllerVisibility();
             }
         } else {
+            if (controller_) {
+                const float effDpi = parentDpiScale();
+                const float offW = virtualViewport_.active()
+                                       ? static_cast<float>(virtualViewport_.width)
+                                       : (bounds_.w >= 2.f ? bounds_.w : 1280.f);
+                const float offH = virtualViewport_.active()
+                                       ? static_cast<float>(virtualViewport_.height)
+                                       : (bounds_.h >= 2.f ? bounds_.h : 800.f);
+                const int pw = std::max(1, static_cast<int>(std::lround(offW * effDpi)));
+                const int ph = std::max(1, static_cast<int>(std::lround(offH * effDpi)));
+                if (0 != lastCtrlX_ || 0 != lastCtrlY_ || pw != lastCtrlW_ || ph != lastCtrlH_) {
+                    lastCtrlX_ = 0;
+                    lastCtrlY_ = 0;
+                    lastCtrlW_ = pw;
+                    lastCtrlH_ = ph;
+                    RECT cr{ 0, 0, pw, ph };
+                    controller_->put_Bounds(cr);
+                }
+            }
             if (hwndShown_) {
                 hwndShown_ = false;
                 syncControllerVisibility();
@@ -1501,6 +1687,12 @@ private:
             slotVisual_ = nullptr;
         }
         dcompDevice_ = nullptr;
+        dcompStateValid_ = false;
+        lastDcompShown_ = false;
+        lastUiaVisible_ = false;
+        lastUiaRect_ = RECT{};
+        pointerInStage_ = false;
+        stagePointerCaptured_ = false;
     }
 
     void teardownHost(bool destroyChildHwnd) {
@@ -1582,6 +1774,21 @@ private:
     HWND childHwnd_ = nullptr;
     bool compositionMode_ = false;
     float cornerRadiusDip_ = 0.f;
+    WebViewVirtualViewport virtualViewport_{};
+    bool pointerInStage_ = false;
+    bool stagePointerCaptured_ = false;
+    bool dcompStateValid_ = false;
+    bool lastDcompShown_ = false;
+    int lastDcompFx_ = 0;
+    int lastDcompFy_ = 0;
+    float lastDcompScale_ = 1.f;
+    float lastClipL_ = 0.f;
+    float lastClipT_ = 0.f;
+    float lastClipR_ = 0.f;
+    float lastClipB_ = 0.f;
+    float lastClipRad_ = 0.f;
+    bool lastUiaVisible_ = false;
+    RECT lastUiaRect_{};
     IDCompositionDevice* dcompDevice_ = nullptr;
     IDCompositionVisual* slotVisual_ = nullptr;
     IDCompositionRectangleClip* dcompClip_ = nullptr;

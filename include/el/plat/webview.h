@@ -3,6 +3,7 @@
 
 #include "el/base.h"
 
+#include <algorithm>
 #include <cstdint>
 #include <functional>
 #include <memory>
@@ -14,6 +15,50 @@ namespace el {
 class Window;
 class Surface;
 struct InputEvent;
+
+// 虚拟视口尺寸仿真参数（单位：CSS 逻辑像素；宽或高 <= 0 表示关闭仿真、自适应宿主容器）
+struct WebViewVirtualViewport {
+    int width = 0;
+    int height = 0;
+    float stagePadding = 16.f;  // 居中舞台四边留白（DIP）
+    bool active() const noexcept { return width > 0 && height > 0; }
+    bool operator==(const WebViewVirtualViewport&) const = default;
+};
+
+struct WebViewStageLayout {
+    Rect stageDip{};          // 网页在宿主容器内居中展示的 DIP 矩形
+    float displayScale = 1.f; // GPU 合成缩放系数（<= 1.0；自适应态恒为 1.0）
+    bool emulated = false;
+};
+
+// 计算虚拟视口在宿主容器内的居中展示矩形与等比缩放系数（由 WebView 渲染、输入映射与叠层特效共用）
+inline WebViewStageLayout computeWebViewStageLayout(const Rect& containerDip,
+                                                    const WebViewVirtualViewport& vp) noexcept {
+    WebViewStageLayout out;
+    if (!vp.active() || containerDip.w <= 1.f || containerDip.h <= 1.f) {
+        out.stageDip = containerDip;
+        out.displayScale = 1.f;
+        out.emulated = false;
+        return out;
+    }
+    const float pad = std::clamp(vp.stagePadding, 0.f, std::min(containerDip.w, containerDip.h) * 0.25f);
+    const float availW = std::max(1.f, containerDip.w - pad * 2.f);
+    const float availH = std::max(1.f, containerDip.h - pad * 2.f);
+    const float vw = static_cast<float>(vp.width);
+    const float vh = static_cast<float>(vp.height);
+    const float scale = std::clamp(std::min({ availW / vw, availH / vh, 1.f }), 0.08f, 1.f);
+    const float dispW = vw * scale;
+    const float dispH = vh * scale;
+    out.stageDip = Rect{
+        containerDip.x + (containerDip.w - dispW) * 0.5f,
+        containerDip.y + (containerDip.h - dispH) * 0.5f,
+        dispW,
+        dispH,
+    };
+    out.displayScale = scale;
+    out.emulated = true;
+    return out;
+}
 
 struct WebViewConfig {
     std::wstring userDataDir;     // 可选用户数据目录（留空则按当前应用名自动隔离）
@@ -106,6 +151,9 @@ public:
     // ---- 无 Airspace DirectComposition 合成宿主能力（不支持时默认回退 HWND 子窗模式） ----
     virtual bool isCompositionMode() const { return false; }
     virtual void setCornerRadius(float radiusDip) { (void)radiusDip; }
+    // 虚拟视口尺寸仿真（DirectComposition 模式下通过 GPU 矩阵缩放居中呈现，保持页面真实逻辑分辨率与截屏清晰度）
+    virtual void setVirtualViewport(const WebViewVirtualViewport& vp) { (void)vp; }
+    virtual WebViewVirtualViewport virtualViewport() const { return {}; }
     virtual bool forwardPointerEvent(const InputEvent& ev, const Rect& dipBounds, float dpiScale) {
         (void)ev;
         (void)dipBounds;

@@ -47,6 +47,8 @@ public:
     void postMessage(const std::wstring& jsonMessage);
     void setZoomFactor(double zoom);
     double zoomFactor() const;
+    void setVirtualViewport(const WebViewVirtualViewport& vp);
+    WebViewVirtualViewport virtualViewport() const;
     void openDevTools();
     void setVirtualHostMapping(const std::wstring& hostName, const std::wstring& folderPath);
 
@@ -90,6 +92,7 @@ private:
     std::wstring currentUrl_;
     std::wstring currentTitle_;
     double zoomFactor_ = 1.0;
+    WebViewVirtualViewport virtualViewport_{};
 
     // 宿主尚未创建时缓存的待执行指令，创建后自动按序回放
     bool hasPendingUrl_ = false;
@@ -97,6 +100,7 @@ private:
     bool hasPendingHtml_ = false;
     std::wstring pendingHtml_;
     bool hasPendingZoom_ = false;
+    bool hasPendingVirtualViewport_ = false;
     std::vector<std::pair<std::wstring, std::wstring>> pendingVirtualHosts_;
     std::vector<std::pair<std::wstring, std::function<void(const std::wstring&)>>> pendingScripts_;
     std::vector<PendingCdpCall> pendingCdpCalls_;
@@ -114,6 +118,7 @@ struct NativeWebViewProps {
     bool devTools = false;               // 是否允许开发者工具（可动态切换）
     bool transparentBg = false;          // 是否透明背景（创建时生效）
     double zoomFactor = 1.0;             // 页面缩放系数（0.25 ~ 5.0）
+    WebViewVirtualViewport virtualViewport{};  // 虚拟视口仿真尺寸（宽/高 <= 0 表示跟随宿主容器自适应）
     bool airspaceAutoHide = true;        // HWND 兼容模式下浮层相交时自动避让；DComp 合成模式默认无需隐藏
     bool composition = true;             // 硬件 D2D 下优先启用 DirectComposition 无 Airspace 合成宿主
     float cornerRadius = 0.f;            // 活网页圆角裁剪半径（DIP，配合 IDCompositionRectangleClip + punchHole）
