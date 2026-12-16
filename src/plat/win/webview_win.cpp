@@ -334,6 +334,77 @@ struct AliveToken {
     bool alive = true;
 };
 
+// 封装 WebView2 NewWindowRequested 事件的延迟完成（Deferral）与目标 ICoreWebView2 绑定
+class WinNewWindowRequestImpl final : public WebViewNewWindowRequest::Impl,
+                                      public std::enable_shared_from_this<WinNewWindowRequestImpl> {
+public:
+    WinNewWindowRequestImpl(ICoreWebView2NewWindowRequestedEventArgs* args,
+                            ICoreWebView2Deferral* deferral,
+                            std::wstring url,
+                            std::wstring userDataDir,
+                            bool userInitiated)
+        : args_(args),
+          deferral_(deferral),
+          url_(std::move(url)),
+          userDataDir_(std::move(userDataDir)),
+          userInitiated_(userInitiated) {
+        if (args_) args_->AddRef();
+        if (deferral_) deferral_->AddRef();
+    }
+
+    ~WinNewWindowRequestImpl() override {
+        resolved_ = true;
+        completeWith(nullptr);
+    }
+
+    const std::wstring& url() const override { return url_; }
+    const std::wstring& userDataDir() const override { return userDataDir_; }
+    bool isUserInitiated() const override { return userInitiated_; }
+
+    bool accept(WebViewHost* targetHost) override {
+        if (resolved_ || !targetHost || !args_ || !deferral_) return false;
+        resolved_ = true;
+        auto self = shared_from_this();
+        targetHost->whenNativeHandleReady([self](void* rawWebView) {
+            self->completeWith(static_cast<ICoreWebView2*>(rawWebView));
+        });
+        return true;
+    }
+
+    void reject() override {
+        if (resolved_) return;
+        resolved_ = true;
+        completeWith(nullptr);
+    }
+
+private:
+    void completeWith(ICoreWebView2* targetWebView) {
+        if (completed_) return;
+        completed_ = true;
+        if (args_) {
+            if (targetWebView) {
+                args_->put_NewWindow(targetWebView);
+            }
+            args_->put_Handled(TRUE);
+            args_->Release();
+            args_ = nullptr;
+        }
+        if (deferral_) {
+            deferral_->Complete();
+            deferral_->Release();
+            deferral_ = nullptr;
+        }
+    }
+
+    ICoreWebView2NewWindowRequestedEventArgs* args_ = nullptr;
+    ICoreWebView2Deferral* deferral_ = nullptr;
+    std::wstring url_;
+    std::wstring userDataDir_;
+    bool userInitiated_ = false;
+    bool resolved_ = false;
+    bool completed_ = false;
+};
+
 class WinWebViewHost;
 
 LRESULT CALLBACK webViewChildWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp);
@@ -726,6 +797,19 @@ public:
     }
 
     void setCallbacks(WebViewCallbacks callbacks) override { cb_ = std::move(callbacks); }
+
+    void whenNativeHandleReady(std::function<void(void* nativeHandle)> onReady) override {
+        if (!onReady) return;
+        if (webview_) {
+            onReady(static_cast<void*>(webview_));
+            return;
+        }
+        if (initFailed_ || !alive_ || !alive_->alive) {
+            onReady(nullptr);
+            return;
+        }
+        nativeReadyWaiters_.push_back(std::move(onReady));
+    }
 
     void navigate(const std::wstring& url) override {
         const std::wstring normalized = normalizeNavigationUrl(url);
@@ -1173,6 +1257,9 @@ private:
             callDevToolsProtocol(call.method, call.params, std::move(call.cb));
         }
 
+        // 先唤醒等待原生 ICoreWebView2 句柄的新窗口接管方，确保在 attachEvents 之后且无冗余 Navigate 干扰
+        notifyNativeReadyWaiters(static_cast<void*>(webview_));
+
         if (!pendingUrl_.empty()) {
             const HRESULT navHr = webview_->Navigate(pendingUrl_.c_str());
             if (FAILED(navHr)) {
@@ -1356,6 +1443,19 @@ private:
                     target = uri;
                     CoTaskMemFree(uri);
                 }
+                BOOL userInit = FALSE;
+                args->get_IsUserInitiated(&userInit);
+
+                if (cb_.onNewWindowRequest) {
+                    ICoreWebView2Deferral* deferral = nullptr;
+                    if (SUCCEEDED(args->GetDeferral(&deferral)) && deferral) {
+                        auto impl = std::make_shared<WinNewWindowRequestImpl>(
+                            args, deferral, std::move(target), cfg_.userDataDir, userInit != FALSE);
+                        deferral->Release();
+                        cb_.onNewWindowRequest(WebViewNewWindowRequest(std::move(impl)));
+                        return S_OK;
+                    }
+                }
                 if (!target.empty()) {
                     args->put_Handled(TRUE);
                     if (cb_.onNewWindowRequested) {
@@ -1368,6 +1468,16 @@ private:
             });
         webview_->add_NewWindowRequested(newWin, &tokNewWin_);
         newWin->Release();
+
+        auto* winClose = makeComHandler<ICoreWebView2WindowCloseRequestedEventHandler>(
+            [this, weakAlive](ICoreWebView2*, IUnknown*) -> HRESULT {
+                auto g = weakAlive.lock();
+                if (!g || !g->alive) return S_OK;
+                if (cb_.onWindowCloseRequested) cb_.onWindowCloseRequested();
+                return S_OK;
+            });
+        webview_->add_WindowCloseRequested(winClose, &tokWinClose_);
+        winClose->Release();
 
         if (controller_) {
             auto* moveFocus = makeComHandler<ICoreWebView2MoveFocusRequestedEventHandler>(
@@ -1433,6 +1543,7 @@ private:
         if (tokHistory_.value) webview_->remove_HistoryChanged(tokHistory_);
         if (tokMessage_.value) webview_->remove_WebMessageReceived(tokMessage_);
         if (tokNewWin_.value) webview_->remove_NewWindowRequested(tokNewWin_);
+        if (tokWinClose_.value) webview_->remove_WindowCloseRequested(tokWinClose_);
     }
 
     void syncHistoryFlags() {
@@ -1804,7 +1915,16 @@ private:
         std::function<void(bool, const std::wstring&)> cb;
     };
 
+    void notifyNativeReadyWaiters(void* nativeHandle) {
+        auto waiters = std::move(nativeReadyWaiters_);
+        nativeReadyWaiters_.clear();
+        for (auto& fn : waiters) {
+            if (fn) fn(nativeHandle);
+        }
+    }
+
     void failPendingOps(const std::wstring& reason) {
+        notifyNativeReadyWaiters(nullptr);
         auto scripts = std::move(pendingScripts_);
         pendingScripts_.clear();
         for (auto& [_, cb] : scripts) {
@@ -1888,6 +2008,7 @@ private:
     EventRegistrationToken tokHistory_{};
     EventRegistrationToken tokMessage_{};
     EventRegistrationToken tokNewWin_{};
+    EventRegistrationToken tokWinClose_{};
 
     bool available_ = false;
     bool initFailed_ = false;
@@ -1923,6 +2044,7 @@ private:
     std::unordered_map<uint64_t, std::shared_ptr<std::function<void(const std::wstring&)>>> inFlightScripts_;
     std::unordered_map<uint64_t, std::shared_ptr<std::function<void(bool, const std::wstring&)>>> inFlightCdpCalls_;
     std::vector<std::wstring> pendingMessages_;
+    std::vector<std::function<void(void*)>> nativeReadyWaiters_;
 };
 
 LRESULT CALLBACK webViewChildWndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {

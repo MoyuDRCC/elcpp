@@ -24,6 +24,11 @@ public:
 
     // 确保底层 WebViewHost 已创建（即使尚未挂载 NativeWebView 也可离屏初始化并运行）
     WebViewHost* ensureHost(Window* parentWindow, const WebViewConfig& cfg = {}, WindowPostToken postToken = {});
+    // 使用当前控制器接管网页发起的新窗口请求（自动确保宿主创建并等待原生 WebView 就绪后完成绑定）
+    bool acceptNewWindow(const WebViewNewWindowRequest& request,
+                         Window* parentWindow,
+                         const WebViewConfig& cfg = {},
+                         WindowPostToken postToken = {});
     WebViewHost* host() const noexcept { return ownedHost_.get(); }
     void destroyHost();
 
@@ -64,7 +69,9 @@ public:
 
     // 仅供 NativeWebView 内部按持有者令牌绑定/解绑视口回调，避免旧视图析构误清新视图
     void bindView(const void* viewOwner, WebViewCallbacks viewCallbacks, WindowPostToken postToken = {},
-                  std::function<void()> onImperativeContent = {});
+                  std::function<void()> onImperativeContent = {},
+                  bool hasNewWindowRequest = false, bool hasNewWindowUrl = false, bool hasWindowClose = false);
+    void syncViewCallbacks(const void* viewOwner, bool hasNewWindowRequest, bool hasNewWindowUrl, bool hasWindowClose);
     void unbindView(const void* viewOwner);
     void updateMetadata(const std::wstring* url, const std::wstring* title);
 
@@ -77,6 +84,7 @@ private:
 
     void flushPendingToHost(WebViewHost* target);
     WebViewCallbacks buildMergedCallbacks();
+    void refreshHostCallbacks();
 
     std::unique_ptr<WebViewHost> ownedHost_;
     const void* activeViewOwner_ = nullptr;
@@ -84,6 +92,9 @@ private:
     std::function<void()> onImperativeContent_;
     WebViewCallbacks persistentCallbacks_{};
     WebViewCallbacks viewCallbacks_{};
+    bool hasViewNewWindowRequest_ = false;
+    bool hasViewNewWindowUrl_ = false;
+    bool hasViewWindowClose_ = false;
     uint64_t nextNavListenerId_ = 1;
     std::vector<std::pair<
         uint64_t,
@@ -127,7 +138,9 @@ struct NativeWebViewProps {
     std::function<void(const std::wstring& title)> onTitleChanged;
     std::function<void(bool canGoBack, bool canGoForward, bool loading)> onNavStateChanged;
     std::function<void(const std::wstring& url, int errorCode, const std::wstring& errorMessage)> onNavigationFailed;
+    std::function<void(WebViewNewWindowRequest request)> onNewWindowRequest;
     std::function<void(const std::wstring& url)> onNewWindowRequested;
+    std::function<void()> onWindowCloseRequested;
     std::function<void(const std::wstring& json)> onMessage;
     std::function<void(bool ready, const std::wstring& status)> onReady;
     std::function<void(bool occluded)> onAirspaceChange;

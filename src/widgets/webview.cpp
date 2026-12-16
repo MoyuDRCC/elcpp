@@ -68,15 +68,44 @@ WebViewCallbacks WebViewController::buildMergedCallbacks() {
             }
         }
     };
-    merged.onNewWindowRequested = [weak](const std::wstring& u) {
-        if (auto self = weak.lock()) {
-            // 新窗口事件仅单次投递：当前视口挂载时优先由视口处理，卸载/后台时回退持久化回调，防止重复开页签
-            auto v = self->viewCallbacks_.onNewWindowRequested;
-            auto p = self->persistentCallbacks_.onNewWindowRequested;
-            if (v) v(u);
-            else if (p) p(u);
-        }
-    };
+    if (hasViewNewWindowRequest_ || persistentCallbacks_.onNewWindowRequest) {
+        merged.onNewWindowRequest = [weak](WebViewNewWindowRequest req) {
+            if (auto self = weak.lock()) {
+                // 新窗口接管事件仅单次投递：视图实际绑定回调时优先由视图处理，否则回退持久化回调
+                if (self->hasViewNewWindowRequest_ && self->viewCallbacks_.onNewWindowRequest) {
+                    auto v = self->viewCallbacks_.onNewWindowRequest;
+                    v(std::move(req));
+                } else if (auto p = self->persistentCallbacks_.onNewWindowRequest) {
+                    p(std::move(req));
+                }
+            }
+        };
+    }
+    if (hasViewNewWindowUrl_ || persistentCallbacks_.onNewWindowRequested) {
+        merged.onNewWindowRequested = [weak](const std::wstring& u) {
+            if (auto self = weak.lock()) {
+                // 纯 URL 新窗口事件仅单次投递：视图实际绑定回调时优先由视图处理，否则回退持久化回调
+                if (self->hasViewNewWindowUrl_ && self->viewCallbacks_.onNewWindowRequested) {
+                    auto v = self->viewCallbacks_.onNewWindowRequested;
+                    v(u);
+                } else if (auto p = self->persistentCallbacks_.onNewWindowRequested) {
+                    p(u);
+                }
+            }
+        };
+    }
+    if (hasViewWindowClose_ || persistentCallbacks_.onWindowCloseRequested) {
+        merged.onWindowCloseRequested = [weak]() {
+            if (auto self = weak.lock()) {
+                if (self->hasViewWindowClose_ && self->viewCallbacks_.onWindowCloseRequested) {
+                    auto v = self->viewCallbacks_.onWindowCloseRequested;
+                    v();
+                } else if (auto p = self->persistentCallbacks_.onWindowCloseRequested) {
+                    p();
+                }
+            }
+        };
+    }
     merged.onMessage = [weak](const std::wstring& msg) {
         if (auto self = weak.lock()) {
             auto p = self->persistentCallbacks_.onMessage;
@@ -126,6 +155,12 @@ WebViewCallbacks WebViewController::buildMergedCallbacks() {
     return merged;
 }
 
+void WebViewController::refreshHostCallbacks() {
+    if (ownedHost_) {
+        ownedHost_->setCallbacks(buildMergedCallbacks());
+    }
+}
+
 WebViewHost* WebViewController::ensureHost(Window* parentWindow, const WebViewConfig& cfg, WindowPostToken postToken) {
     if (postToken.valid()) postToken_ = std::move(postToken);
     if (ownedHost_) return ownedHost_.get();
@@ -133,6 +168,27 @@ WebViewHost* WebViewController::ensureHost(Window* parentWindow, const WebViewCo
     ownedHost_ = createPlatformWebView(parentWindow, cfg, buildMergedCallbacks());
     flushPendingToHost(ownedHost_.get());
     return ownedHost_.get();
+}
+
+bool WebViewController::acceptNewWindow(const WebViewNewWindowRequest& request,
+                                        Window* parentWindow,
+                                        const WebViewConfig& cfg,
+                                        WindowPostToken postToken) {
+    if (!request.valid()) return false;
+    // 弹窗由 WebView2 原生接管导航（保留 opener/POST/空白页脚本上下文），清空待回放地址避免重复导航
+    hasPendingUrl_ = false;
+    pendingUrl_.clear();
+    hasPendingHtml_ = false;
+    pendingHtml_.clear();
+    currentUrl_ = request.url().empty() ? L"about:blank" : request.url();
+    WebViewConfig effectiveCfg = cfg;
+    if (effectiveCfg.userDataDir.empty() && !request.userDataDir().empty()) {
+        effectiveCfg.userDataDir = request.userDataDir();
+    }
+    WebViewHost* h = ensureHost(parentWindow, effectiveCfg, std::move(postToken));
+    if (!h) return false;
+    if (onImperativeContent_) onImperativeContent_();
+    return request.accept(h);
 }
 
 void WebViewController::destroyHost() {
@@ -161,6 +217,7 @@ void WebViewController::destroyHost() {
 
 void WebViewController::setPersistentCallbacks(WebViewCallbacks callbacks) {
     persistentCallbacks_ = std::move(callbacks);
+    refreshHostCallbacks();
 }
 
 uint64_t WebViewController::addNavigationListener(
@@ -178,11 +235,32 @@ void WebViewController::removeNavigationListener(uint64_t listenerId) {
 }
 
 void WebViewController::bindView(const void* viewOwner, WebViewCallbacks viewCallbacks, WindowPostToken postToken,
-                                 std::function<void()> onImperativeContent) {
+                                 std::function<void()> onImperativeContent,
+                                 bool hasNewWindowRequest, bool hasNewWindowUrl, bool hasWindowClose) {
     activeViewOwner_ = viewOwner;
     viewCallbacks_ = std::move(viewCallbacks);
     if (postToken.valid()) postToken_ = std::move(postToken);
     onImperativeContent_ = std::move(onImperativeContent);
+    hasViewNewWindowRequest_ = hasNewWindowRequest;
+    hasViewNewWindowUrl_ = hasNewWindowUrl;
+    hasViewWindowClose_ = hasWindowClose;
+    refreshHostCallbacks();
+}
+
+void WebViewController::syncViewCallbacks(const void* viewOwner,
+                                          bool hasNewWindowRequest,
+                                          bool hasNewWindowUrl,
+                                          bool hasWindowClose) {
+    if (activeViewOwner_ != viewOwner) return;
+    if (hasViewNewWindowRequest_ == hasNewWindowRequest &&
+        hasViewNewWindowUrl_ == hasNewWindowUrl &&
+        hasViewWindowClose_ == hasWindowClose) {
+        return;
+    }
+    hasViewNewWindowRequest_ = hasNewWindowRequest;
+    hasViewNewWindowUrl_ = hasNewWindowUrl;
+    hasViewWindowClose_ = hasWindowClose;
+    refreshHostCallbacks();
 }
 
 void WebViewController::unbindView(const void* viewOwner) {
@@ -190,6 +268,10 @@ void WebViewController::unbindView(const void* viewOwner) {
     activeViewOwner_ = nullptr;
     viewCallbacks_ = {};
     onImperativeContent_ = nullptr;
+    hasViewNewWindowRequest_ = false;
+    hasViewNewWindowUrl_ = false;
+    hasViewWindowClose_ = false;
+    refreshHostCallbacks();
     if (ownedHost_) ownedHost_->setVisible(false);
 }
 
@@ -434,10 +516,15 @@ struct WebViewHolder : std::enable_shared_from_this<WebViewHolder> {
     std::function<void(const std::wstring&)> onTitleChanged;
     std::function<void(bool, bool, bool)> onNavStateChanged;
     std::function<void(const std::wstring&, int, const std::wstring&)> onNavigationFailed;
+    std::function<void(WebViewNewWindowRequest)> onNewWindowRequest;
     std::function<void(const std::wstring&)> onNewWindowRequested;
+    std::function<void()> onWindowCloseRequested;
     std::function<void(const std::wstring&)> onMessage;
     std::function<void(bool, const std::wstring&)> onReady;
     std::function<void(bool)> onAirspaceChange;
+    bool lastLocalHasNewWindowRequest = false;
+    bool lastLocalHasNewWindowUrl = false;
+    bool lastLocalHasWindowClose = false;
 
     void clearSnapshot() {
         if (snapshotHandle.valid()) {
@@ -712,7 +799,10 @@ WebViewCallbacks makeHolderViewCallbacks(const std::shared_ptr<WebViewHolder>& h
                                          State<uint64_t> uiRev,
                                          State<std::wstring> addressDraft,
                                          State<bool> addressFocused,
-                                         const WindowPostToken& winTok) {
+                                         const WindowPostToken& winTok,
+                                         bool includeNewWindowRequest,
+                                         bool includeNewWindowUrl,
+                                         bool includeWindowClose) {
     WebViewCallbacks cbs;
     cbs.onUrlChanged = [weak = std::weak_ptr<WebViewHolder>(h), uiRev, addressDraft, addressFocused, winTok](
                            const std::wstring& u) {
@@ -767,14 +857,38 @@ WebViewCallbacks makeHolderViewCallbacks(const std::shared_ptr<WebViewHolder>& h
             },
             PostScope::Recompose);
     };
-    cbs.onNewWindowRequested = [weak = std::weak_ptr<WebViewHolder>(h), winTok](const std::wstring& url) {
-        postToWindow(
-            winTok,
-            [weak, url] {
-                if (auto hp = weak.lock(); hp && hp->onNewWindowRequested) hp->onNewWindowRequested(url);
-            },
-            PostScope::Recompose);
-    };
+    if (includeNewWindowRequest) {
+        cbs.onNewWindowRequest = [weak = std::weak_ptr<WebViewHolder>(h), winTok](WebViewNewWindowRequest req) {
+            postToWindow(
+                winTok,
+                [weak, req = std::move(req)]() mutable {
+                    if (auto hp = weak.lock(); hp && hp->onNewWindowRequest) {
+                        hp->onNewWindowRequest(std::move(req));
+                    }
+                },
+                PostScope::Recompose);
+        };
+    }
+    if (includeNewWindowUrl) {
+        cbs.onNewWindowRequested = [weak = std::weak_ptr<WebViewHolder>(h), winTok](const std::wstring& url) {
+            postToWindow(
+                winTok,
+                [weak, url] {
+                    if (auto hp = weak.lock(); hp && hp->onNewWindowRequested) hp->onNewWindowRequested(url);
+                },
+                PostScope::Recompose);
+        };
+    }
+    if (includeWindowClose) {
+        cbs.onWindowCloseRequested = [weak = std::weak_ptr<WebViewHolder>(h), winTok]() {
+            postToWindow(
+                winTok,
+                [weak] {
+                    if (auto hp = weak.lock(); hp && hp->onWindowCloseRequested) hp->onWindowCloseRequested();
+                },
+                PostScope::Recompose);
+        };
+    }
     cbs.onMessage = [weak = std::weak_ptr<WebViewHolder>(h), winTok](const std::wstring& msg) {
         postToWindow(
             winTok,
@@ -836,12 +950,21 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
     cfg.surface = currentSurfaceOrNull();
     cfg.preferComposition = props.composition;
 
+    const bool hasViewNewWinReq = static_cast<bool>(props.onNewWindowRequest);
+    const bool hasViewNewWinUrl = static_cast<bool>(props.onNewWindowRequested);
+    const bool hasViewWinClose = static_cast<bool>(props.onWindowCloseRequested);
+
     auto holder = UseMemo<std::shared_ptr<WebViewHolder>>(1, [&] {
         auto h = std::make_shared<WebViewHolder>();
         h->lastPropZoom = props.zoomFactor;
         if (!props.controller) {
+            h->lastLocalHasNewWindowRequest = hasViewNewWinReq;
+            h->lastLocalHasNewWindowUrl = hasViewNewWinUrl;
+            h->lastLocalHasWindowClose = hasViewWinClose;
             h->localHost = createPlatformWebView(
-                currentWindow(), cfg, makeHolderViewCallbacks(h, uiRev, addressDraft, addressFocused, winTok));
+                currentWindow(), cfg,
+                makeHolderViewCallbacks(h, uiRev, addressDraft, addressFocused, winTok,
+                                        hasViewNewWinReq, hasViewNewWinUrl, hasViewWinClose));
         }
         h->nativeSyncId = registerNativeSurfaceSync([weak = std::weak_ptr<WebViewHolder>(h)](uint64_t epoch) {
             if (auto hp = weak.lock()) hp->syncAtFrameEnd(epoch);
@@ -854,7 +977,9 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
     holder->onTitleChanged = props.onTitleChanged;
     holder->onNavStateChanged = props.onNavStateChanged;
     holder->onNavigationFailed = props.onNavigationFailed;
+    holder->onNewWindowRequest = props.onNewWindowRequest;
     holder->onNewWindowRequested = props.onNewWindowRequested;
+    holder->onWindowCloseRequested = props.onWindowCloseRequested;
     holder->onMessage = props.onMessage;
     holder->onReady = props.onReady;
     holder->onAirspaceChange = props.onAirspaceChange;
@@ -878,13 +1003,14 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
             holder->boundController->ensureHost(currentWindow(), cfg, winTok);
             holder->boundController->bindView(
                 holder.get(),
-                makeHolderViewCallbacks(holder, uiRev, addressDraft, addressFocused, winTok), winTok,
+                makeHolderViewCallbacks(holder, uiRev, addressDraft, addressFocused, winTok, true, true, true), winTok,
                 [weak = std::weak_ptr<WebViewHolder>(holder)] {
                     if (auto hp = weak.lock()) {
                         hp->contentSource = ContentSource::Imperative;
                         hp->lastError.clear();
                     }
-                });
+                },
+                hasViewNewWinReq, hasViewNewWinUrl, hasViewWinClose);
             // 复挂持久化 Controller 时以当前 props.url 作为基线，防止规范化差异导致冗余重载
             if (!holder->boundController->currentUrl().empty()) {
                 holder->displayUrl = holder->boundController->currentUrl();
@@ -892,9 +1018,26 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
                 holder->contentSource = ContentSource::Imperative;
             }
         } else if (!holder->localHost) {
+            holder->lastLocalHasNewWindowRequest = hasViewNewWinReq;
+            holder->lastLocalHasNewWindowUrl = hasViewNewWinUrl;
+            holder->lastLocalHasWindowClose = hasViewWinClose;
             holder->localHost = createPlatformWebView(
-                currentWindow(), cfg, makeHolderViewCallbacks(holder, uiRev, addressDraft, addressFocused, winTok));
+                currentWindow(), cfg,
+                makeHolderViewCallbacks(holder, uiRev, addressDraft, addressFocused, winTok,
+                                        hasViewNewWinReq, hasViewNewWinUrl, hasViewWinClose));
         }
+    } else if (holder->boundController) {
+        holder->boundController->syncViewCallbacks(holder.get(), hasViewNewWinReq, hasViewNewWinUrl, hasViewWinClose);
+    } else if (holder->localHost &&
+               (holder->lastLocalHasNewWindowRequest != hasViewNewWinReq ||
+                holder->lastLocalHasNewWindowUrl != hasViewNewWinUrl ||
+                holder->lastLocalHasWindowClose != hasViewWinClose)) {
+        holder->lastLocalHasNewWindowRequest = hasViewNewWinReq;
+        holder->lastLocalHasNewWindowUrl = hasViewNewWinUrl;
+        holder->lastLocalHasWindowClose = hasViewWinClose;
+        holder->localHost->setCallbacks(makeHolderViewCallbacks(
+            holder, uiRev, addressDraft, addressFocused, winTok,
+            hasViewNewWinReq, hasViewNewWinUrl, hasViewWinClose));
     }
 
     WebViewHost* host = holder->activeHost();

@@ -79,6 +79,45 @@ struct WebViewSnapshot {
     }
 };
 
+class WebViewHost;
+
+// 新窗口/新标签页请求（支持绑定目标 WebViewHost 完整保留 window.opener、表单 POST 与空白页脚本写入）
+class WebViewNewWindowRequest {
+public:
+    struct Impl {
+        virtual ~Impl() = default;
+        virtual const std::wstring& url() const = 0;
+        virtual const std::wstring& userDataDir() const = 0;
+        virtual bool isUserInitiated() const = 0;
+        virtual bool accept(WebViewHost* targetHost) = 0;
+        virtual void reject() = 0;
+    };
+
+    WebViewNewWindowRequest() = default;
+    explicit WebViewNewWindowRequest(std::shared_ptr<Impl> impl) : impl_(std::move(impl)) {}
+
+    bool valid() const noexcept { return impl_ != nullptr; }
+    const std::wstring& url() const {
+        static const std::wstring kEmpty;
+        return impl_ ? impl_->url() : kEmpty;
+    }
+    const std::wstring& userDataDir() const {
+        static const std::wstring kEmpty;
+        return impl_ ? impl_->userDataDir() : kEmpty;
+    }
+    bool isUserInitiated() const noexcept { return impl_ ? impl_->isUserInitiated() : false; }
+
+    // 将目标 WebViewHost 绑定为本次新窗口的承载实例（就绪后自动完成原生接管）
+    bool accept(WebViewHost* targetHost) const { return impl_ ? impl_->accept(targetHost) : false; }
+    // 消费本次弹窗事件但不关联新 WebView，阻止底层弹出原生独立窗口
+    void reject() const {
+        if (impl_) impl_->reject();
+    }
+
+private:
+    std::shared_ptr<Impl> impl_;
+};
+
 struct WebViewCallbacks {
     std::function<void(const std::wstring& url)> onUrlChanged;
     std::function<void(const std::wstring& title)> onTitleChanged;
@@ -88,7 +127,9 @@ struct WebViewCallbacks {
     std::function<void(const std::wstring& url, int errorCode, const std::wstring& errorMessage)> onNavigationFailed;
     std::function<void(const std::wstring& url, bool success, int errorCode, const std::wstring& errorMessage)>
         onNavigationCompleted;
+    std::function<void(WebViewNewWindowRequest request)> onNewWindowRequest;
     std::function<void(const std::wstring& url)> onNewWindowRequested;
+    std::function<void()> onWindowCloseRequested;
     std::function<void(WebViewSnapshot snapshot)> onSnapshotUpdated;
     // 合成宿主交互协同：焦点 Tab 移出 WebView 与未消费快捷键回传主框架
     std::function<void(bool forward)> onMoveFocusOut;
@@ -120,6 +161,11 @@ public:
 
     // 替换回调表（支持持久化控制器在视图挂载/卸载期间持续接收导航与状态通知）
     virtual void setCallbacks(WebViewCallbacks callbacks) { (void)callbacks; }
+
+    // 异步获取底层原生 WebView 句柄（Windows 为 ICoreWebView2*，就绪或失败时于 UI 线程回调一次）
+    virtual void whenNativeHandleReady(std::function<void(void* nativeHandle)> onReady) {
+        if (onReady) onReady(nullptr);
+    }
 
     // JS 执行（可选返回 JSON 结果）、CDP 协议透传与双向消息通信
     virtual void evalJs(const std::wstring& script,
