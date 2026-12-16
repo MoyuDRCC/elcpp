@@ -215,6 +215,7 @@ private:
     void dragScrollBar(Point p);
     void endScrollBarPress();
     void updateCaretBlink();
+    bool hasVisibleRootFocusRing() const;  // 当前是否需要由根覆盖层绘制键盘焦点环
     void syncImeEnabled(bool enabled);
     void advanceTransitions(double nowMs);
     void applyPendingTheme();   // 主题代际变了：失效本窗口缓存并同步窗口外观

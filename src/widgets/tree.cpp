@@ -75,7 +75,9 @@ void drawTreeRow(const void* raw, Canvas& c) {
     }
     if (v.dropBefore) c.fillRect(Rect{ v.bounds.x, v.bounds.y - 1.f, v.bounds.w, 2.f }, v.accent);
     if (v.dropAfter) c.fillRect(Rect{ v.bounds.x, v.bounds.bottom() - 1.f, v.bounds.w, 2.f }, v.accent);
-    if (v.focused) c.strokeRoundRect(v.bounds.inset(1.f), v.radius, v.focusRing, v.focusRingWidth);
+    if (v.focused && isFocusVisible()) {
+        c.strokeRoundRect(v.bounds.inset(1.f), std::max(0.f, v.radius - 1.f), v.focusRing, v.focusRingWidth);
+    }
     if (v.dragging) c.popOpacity();
 }
 
@@ -895,6 +897,7 @@ void Tree(const TreeProps& props, Modifier m) {
     root.kind = ComponentKind::Tree;
     root.layout = LayoutKind::Column;
     root.focusable = props.keyboardNavigation;
+    root.customFocusRing = true;  // 树内由活动行指示焦点，根节点外沿不再叠加焦环
     root.semantics = &treeSem;
     root.onEvent = detail::makeTreeRootHandler(shared, states, model);
 

@@ -879,6 +879,7 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
         EmitSpec spec;
         spec.kind = ComponentKind::WebView;
         spec.focusable = true;
+        spec.customFocusRing = true;  // 网页内部自带 DOM 焦点提示，宿主外沿不再叠加根焦环
         spec.hitTestable = true;
         spec.visual = vis;
         spec.draw = drawWebViewSurface;

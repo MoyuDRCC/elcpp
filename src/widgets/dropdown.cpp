@@ -675,6 +675,7 @@ void Dropdown(const DropdownProps& props, Slot trigger, Modifier m) {
         focusSpec.kind = ComponentKind::Dropdown;
         focusSpec.layout = LayoutKind::Column;
         focusSpec.focusable = !ps.exiting;
+        focusSpec.customFocusRing = true;  // 下拉菜单焦点宿主仅承载键盘导航，由菜单项高亮表达当前项
         focusSpec.onEvent = panelKeys;
         *focusHostRef = Emit(focusSpec, Modifier{}.gapSize(kMenuGapY).alignItems(Align::Start), [&] {
             if (!scrollable) {

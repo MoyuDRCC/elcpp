@@ -59,11 +59,6 @@ void drawTrigger(const void* raw, Canvas& c) {
     const Color bgCard = Tok::color(Tk::kColorBgCard);
     const Color bg = disabled ? bgPage : (dark && !accent ? bgPage.mix(bgCard, 0.35f) : bgCard);
     const Color danger = Tok::color(Tk::kColorDanger);
-    const Color ringColor = v.invalid ? danger : Tok::color(Tk::kColorBorderFocus);
-    if (accent) {
-        c.strokeRoundRect(v.bounds.inset(-1.5f), radius + 1.5f,
-                          ringColor.withAlpha(dark ? 0.24f : 0.14f), 2.5f);
-    }
     c.fillRoundRect(v.bounds, radius, bg);
 
     const Color base = Tok::color(Tk::kColorBorderBase);

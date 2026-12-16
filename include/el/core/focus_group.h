@@ -51,7 +51,7 @@ bool focusGroupHandleKey(Event& e, int& active, int count, FocusAxis axis, NodeA
     e.stop();
     if (target == active) return true;
     active = target;
-    if (const NodeRef ref = nodeAt(target); ref.valid()) requestFocus(ref);
+    if (const NodeRef ref = nodeAt(target); ref.valid()) requestFocus(ref, true);
     return true;
 }
 

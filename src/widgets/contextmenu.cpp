@@ -492,6 +492,7 @@ void ContextMenu(const ContextMenuProps& props, Slot child, Modifier m) {
             focusSpec.kind = ComponentKind::ContextMenu;
             focusSpec.layout = LayoutKind::Column;
             focusSpec.focusable = !ps.exiting;
+            focusSpec.customFocusRing = true;  // 右键菜单焦点宿主仅承载键盘导航，由菜单项高亮表达当前项
             focusSpec.onEvent = onKey;
             const NodeRef focusHost = Emit(focusSpec, Modifier{}.gapSize(kGapY).alignItems(Align::Start), [&] {
                 if (!scrollable) {

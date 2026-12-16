@@ -206,14 +206,6 @@ void drawCascaderTrigger(const void* raw, Canvas& c) {
     const Color restBg = disabled ? bgPage : (dark ? bgPage.mix(bgCard, 0.35f) : bgCard);
     const Color bg = disabled ? bgPage : restBg.mix(bgCard, f);
     const Color danger = Tok::color(Tk::kColorDanger);
-    const Color ringColor = v.invalid ? danger : Tok::color(Tk::kColorBorderFocus);
-    if (f > 0.01f || v.invalid) {
-        const float ringT = v.invalid ? std::max(f, 0.55f) : f;
-        const float pad = 1.5f + (1.f - ringT) * 1.5f;
-        const float ringAlpha = v.invalid ? ((dark ? 0.24f : 0.14f) * (0.45f + 0.55f * f))
-                                          : ((dark ? 0.24f : 0.14f) * f);
-        c.strokeRoundRect(v.bounds.inset(-pad), radius + pad, ringColor.withAlpha(ringAlpha), 2.5f);
-    }
     c.fillRoundRect(v.bounds, radius, bg);
 
     const Color borderBase = Tok::color(Tk::kColorBorderBase);
@@ -1264,6 +1256,7 @@ void Cascader(const CascaderProps& props, Modifier m) {
     panel.visual = panelVisual;
     panel.draw = detail::drawSurface;
     panel.focusable = !disabled && state.open;
+    panel.customFocusRing = true;  // 级联下拉浮层自带边框与项高亮，外沿不再叠加根焦环
     panel.textInput = ctx.filterable && !disabled && state.open;
     panel.hitTestable = state.open;
     panel.inert = !state.open;
@@ -1355,6 +1348,7 @@ void CascaderPanel(const CascaderProps& props, Modifier m) {
     panel.kind = ComponentKind::Cascader;
     panel.layout = LayoutKind::Column;
     panel.focusable = !disabled;
+    panel.customFocusRing = true;  // 独立级联面板自带边框与项高亮，外沿不再叠加根焦环
     panel.onEvent = disabledGuard(disabled, makePanelHandler(ctx, st));
     Emit(panel, std::move(m), std::move(body));
 }

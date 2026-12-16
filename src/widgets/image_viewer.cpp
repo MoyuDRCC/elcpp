@@ -467,6 +467,7 @@ void emitViewer(const ImageViewerProps& props, State<ViewerState> view) {
     root.visual = vis;
     root.draw = drawViewer;
     root.focusable = true;
+    root.customFocusRing = true;  // 全窗图片预览层不绘外沿根焦环
     root.modal = true;
     root.semantics = &viewerSem;
     root.onEvent = makeViewerHandler(vis);

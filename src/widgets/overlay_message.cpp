@@ -630,6 +630,7 @@ void MessageBox(const MessageBoxProps& props, bool open) {
                     box.draw = detail::drawSurface;
                     box.inert = !interactive;
                     box.focusable = interactive;   // 点过正文后 Enter 仍可确认
+                    box.customFocusRing = true;    // 对话框卡片本身不绘外焦环，由内部按钮承载键盘焦点提示
                     box.semantics = &boxSem;
 
                     FontSpec titleFont = Tok::font(Tk::kFontBase);

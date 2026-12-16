@@ -170,14 +170,6 @@ void drawTreeSelect(const void* raw, Canvas& c) {
     const Color bgCard = Tok::color(Tk::kColorBgCard);
     const Color restBg = disabled ? bgPage : (dark ? bgPage.mix(bgCard, 0.35f) : bgCard);
     const Color danger = Tok::color(Tk::kColorDanger);
-    const Color ringColor = v.invalid ? danger : Tok::color(Tk::kColorBorderFocus);
-    if (f > 0.01f || v.invalid) {
-        const float ringT = v.invalid ? std::max(f, 0.55f) : f;
-        const float pad = 1.5f + (1.f - ringT) * 1.5f;
-        const float ringAlpha = v.invalid ? ((dark ? 0.24f : 0.14f) * (0.45f + 0.55f * f))
-                                          : ((dark ? 0.24f : 0.14f) * f);
-        c.strokeRoundRect(v.bounds.inset(-pad), radius + pad, ringColor.withAlpha(ringAlpha), 2.5f);
-    }
     c.fillRoundRect(v.bounds, radius, disabled ? bgPage : restBg.mix(bgCard, f));
 
     const Color borderBase = Tok::color(Tk::kColorBorderBase);

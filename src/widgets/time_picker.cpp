@@ -784,6 +784,7 @@ void TimePicker(const TimePickerProps& props, Modifier m) {
     panel.visual = surf;
     panel.draw = detail::drawSurface;
     panel.focusable = true;
+    panel.customFocusRing = true;  // 时间选择浮层自带边框与列项高亮，外沿不再叠加根焦环
     panel.inert = !state.open;
     panel.hitTestable = state.open;
     panel.onEvent = [ctx, st](Event& e) -> bool {

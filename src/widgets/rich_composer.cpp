@@ -25,7 +25,8 @@ void drawComposerFrame(const void* vp, Canvas& c) {
                   : ((v.state & kHover) ? Tok::color(Tk::kColorBorderFocus) : Tok::color(Tk::kColorBorderBase));
     c.drawShadow(r, v.radius, 8.f, 0.f, 2.f, Color(0x14000000u), bg.a() == 255);
     c.fillRoundRect(r, v.radius, bg);
-    c.strokeRoundRect(r, v.radius, border, v.focused ? 1.5f : 1.f);
+    const float bw = v.focused ? Tok::number(Tk::kInputBorderWidthFocus) : Tok::number(Tk::kInputBorderWidth);
+    c.strokeRoundRect(r, v.radius, border, bw);
 }
 
 }  // namespace
@@ -90,6 +91,8 @@ void RichComposer(const RichComposerProps& props, Modifier m) {
         mp.anchorAtCaret = true;
         mp.placement = Placement::AboveStart;
         mp.borderless = true;
+        mp.transparent = true;
+        mp.focusRing = false;
         mp.autoFocus = props.autoFocus;
         mp.autosize = true;
         mp.undoLimit = props.undoLimit;

@@ -341,8 +341,7 @@ void View::dispatchPointer(Point p, EventType type, int button, Node* explicitTa
 
 void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
     auto dirtyScroll = [&](Node& n) {
-        const bool hasRootFocusRing = focused_ && focused_->focusVisible() && !focused_->customFocusRing();
-        if (!overlays_.empty() || !nativeSurfaces_.empty() || hasRootFocusRing) markPaintDirty();
+        if (!overlays_.empty() || !nativeSurfaces_.empty() || hasVisibleRootFocusRing()) markPaintDirty();
         else markNodePaintDirty(n, n.abs, 8.f);
     };
     const float wheelStep = platform_ ? platform_->wheelStepDip() : kDefaultWheelStep;
@@ -522,8 +521,7 @@ void View::applyScrollOffset(Node& n, float value) {
     auto onObserved = sc->spec.onOffsetObserved;
     const float observedOffset = sc->offset;
     computeAbs(n, Point{ n.abs.x - n.frame.x, n.abs.y - n.frame.y });
-    const bool hasRootFocusRing = focused_ && focused_->focusVisible() && !focused_->customFocusRing();
-    if (!overlays_.empty() || !nativeSurfaces_.empty() || hasRootFocusRing) markPaintDirty();
+    if (!overlays_.empty() || !nativeSurfaces_.empty() || hasVisibleRootFocusRing()) markPaintDirty();
     else markNodePaintDirty(n, n.abs, 8.f);
     if (!overlays_.empty()) layoutOverlays();
     // 非受控偏移发生真实变化后通知轻量观察回调（按值拷贝防重入，不自动强制重组）
@@ -551,8 +549,7 @@ void View::applyScrollOffsetX(Node& n, float value) {
     if (next == sc->offsetX) return;
     sc->offsetX = next;
     computeAbs(n, Point{ n.abs.x - n.frame.x, n.abs.y - n.frame.y });
-    const bool hasRootFocusRing = focused_ && focused_->focusVisible() && !focused_->customFocusRing();
-    if (!overlays_.empty() || !nativeSurfaces_.empty() || hasRootFocusRing) markPaintDirty();
+    if (!overlays_.empty() || !nativeSurfaces_.empty() || hasVisibleRootFocusRing()) markPaintDirty();
     else markNodePaintDirty(n, n.abs, 8.f);
     if (!overlays_.empty()) layoutOverlays();
 }

@@ -61,7 +61,9 @@ void drawRecorder(const void* vp, Canvas& c) {
                                                         : (hovered ? Tok::color(Tk::kColorBorderFocus)
                                                                    : Tok::color(Tk::kColorBorderBase)));
     c.fillRoundRect(r, rad, bg);
-    c.strokeRoundRect(r, rad, border, (v.recording || focused || v.conflict) ? 1.5f : 1.f);
+    const float bw = (v.recording || focused || v.conflict) ? Tok::number(Tk::kInputBorderWidthFocus)
+                                                            : Tok::number(Tk::kInputBorderWidth);
+    c.strokeRoundRect(r, rad, border, bw);
 
     FontSpec font = Tok::font(Tk::kFontMono);
     font.size = Tok::number(Tk::kFontSizeSm);

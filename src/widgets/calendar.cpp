@@ -69,14 +69,21 @@ void drawDayCell(const void* raw, Canvas& c) {
     else if (v.inRange) c.fillRoundRect(pill, radius, Tok::color(Tk::kColorPrimarySubtle));
     else if (hovered) c.fillRoundRect(pill, radius, Tok::color(Tk::kColorBgHover));
 
-    if (v.today && !v.selected) {
-        c.strokeRoundRect(pill.inset(0.5f), radius,
+    if (v.cursor) {
+        if (v.selected) {
+            // 选中底色与主题主色重合：内缩 1.5px 绘高对比反色细环，保证键盘光标不隐身且不外扩
+            const float inset = 1.5f;
+            c.strokeRoundRect(pill.inset(inset), std::max(0.f, radius - inset),
+                              Tok::color(Tk::kColorTextOnPrimary).withAlpha(0.9f), 1.f);
+        } else {
+            c.strokeRoundRect(pill, radius,
+                              Tok::color(Tk::kColorBorderFocus).withAlpha(0.85f),
+                              std::max(1.f, Tok::number(Tk::kInputBorderWidthFocus)));
+        }
+    } else if (v.today && !v.selected) {
+        c.strokeRoundRect(pill, radius,
                           Tok::color(Tk::kColorPrimary).withAlpha(v.disabled ? 0.35f : 0.75f),
                           Tok::number(Tk::kBorderWidth));
-    }
-    if (v.cursor) {
-        c.strokeRoundRect(pill.inset(-1.f), radius + 1.f,
-                          Tok::color(Tk::kColorBorderFocus).withAlpha(0.45f), Tok::number(Tk::kFocusRingWidth));
     }
 
     Color fg = Tok::color(Tk::kColorTextRegular);
@@ -697,6 +704,7 @@ NodeRef DatePanel(const DatePanelProps& p) {
     spec.kind = ComponentKind::Calendar;
     spec.layout = LayoutKind::Column;
     spec.focusable = !p.disabled;
+    spec.customFocusRing = true;  // 日历内由活动日期格指示焦点，面板外沿不再叠加根焦环
     spec.onEvent = [p](Event& e) -> bool { return DatePanelKey(p, e); };
     return Emit(spec, Modifier{}.fixedWidth(kPanelContentW).gapSize(Tok::number(Tk::kSpaceSm)), [&] {
         emitHeader(p);

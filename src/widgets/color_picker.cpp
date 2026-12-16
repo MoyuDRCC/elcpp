@@ -298,8 +298,14 @@ struct SwatchVisual : VisualBase {
 
 void drawSwatch(const void* raw, Canvas& c) {
     const auto& v = *static_cast<const SwatchVisual*>(raw);
-    if (v.selected) {
-        c.strokeRoundRect(v.bounds.inset(-2.f), v.radius + 2.f, Tok::color(Tk::kColorPrimary), 1.5f);
+    const bool focused = !v.disabled && (v.state & kFocus) != 0 && isFocusVisible();
+    if (v.selected || focused) {
+        const float w = 1.5f;
+        const float effR = std::min(std::max(0.f, v.radius), std::min(v.bounds.w, v.bounds.h) * 0.5f);
+        const float ringR = effR > 0.f ? (effR + w) : 0.f;
+        const Color ring = v.selected ? Tok::color(Tk::kColorPrimary)
+                                      : Tok::color(Tk::kColorPrimary).withAlpha(0.55f);
+        c.strokeRoundRect(v.bounds.inset(-w), ringR, ring, w);
     }
     c.pushRoundRectClip(v.bounds, v.radius);
     paintCheckerboard(c, v.bounds, 4.f, Tok::color(Tk::kColorBgCard), Tok::color(Tk::kColorBgPage));
@@ -656,6 +662,7 @@ void emitColorPanelBody(State<PickerState> st, const PickerState& s, const Panel
                     item.visual = vis;
                     item.draw = drawSwatch;
                     item.focusable = !cb.disabled;
+                    item.customFocusRing = true;  // 预设色块已合并自绘选中/聚焦单层外环，避免与根焦环叠加
                     item.semantics = &swSem;
                     item.onEvent = disabledGuard(cb.disabled, activate([onPickColor = cb.onPickColor, color] {
                         onPickColor(color);

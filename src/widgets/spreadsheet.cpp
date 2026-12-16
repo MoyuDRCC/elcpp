@@ -136,6 +136,7 @@ void SpreadsheetView(const SpreadsheetViewProps& props, Modifier m) {
         gridSpec.visual = vis;
         gridSpec.draw = drawSheetCanvas;
         gridSpec.focusable = true;
+        gridSpec.customFocusRing = true;  // 网格内已自绘活动单元格焦框，外沿不再叠加根焦环
         gridSpec.captureKeys = true;
         gridSpec.onEvent = [wb, st, uiRev, props](Event& e) -> bool {
             return handleSheetEvent(e, wb, st, uiRev, props);

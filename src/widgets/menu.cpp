@@ -51,7 +51,6 @@ struct MenuItemVisual : VisualBase {
     Color fgDisabled;
     Color hoverBg;
     Color activeBg;
-    Color focusRing;
 };
 
 Size measureMenuItem(const void* raw, const Constraints& c) {
@@ -77,10 +76,6 @@ void drawMenuItem(const void* raw, Canvas& c) {
             c.fillRoundRect(b, v.radius,
                             v.hoverBg.withAlpha(h * (static_cast<float>(v.hoverBg.a()) / 255.f)));
         }
-    }
-    if (!v.disabled && v.focusT > 0.01f) {
-        c.strokeRoundRect(b.inset(0.5f), v.radius, v.focusRing.withAlpha(0.35f * v.focusT),
-                          Tok::number(Tk::kBorderWidth));
     }
     const Color fg = v.disabled ? v.fgDisabled : (v.active ? v.fgActive : v.fgNormal.mix(v.fgActive, 0.25f * h));
 
@@ -205,8 +200,10 @@ void setOpen(const MenuCtx& ctx, const std::wstring& key, bool open) {
 EventFn levelKeyHandler(const MenuCtx& ctx, std::shared_ptr<Level> lvl, FocusAxis axis) {
     return [ctx, lvl, axis](Event& e) -> bool {
         if (e.type == EventType::FocusIn) {
-            // Tab 落到本层容器时把焦点交给首项，方向键随即可用
-            if (lvl->self.p == focusedNode().p && !lvl->items.empty()) requestFocus(lvl->items.front().node);
+            // 转发焦点至首项时保留原焦点是否来自键盘，避免鼠标点击菜单空白处误点亮焦环
+            if (lvl->self.p == focusedNode().p && !lvl->items.empty()) {
+                requestFocus(lvl->items.front().node, isFocusVisible());
+            }
             return false;
         }
         if (e.type != EventType::KeyDown) return false;
@@ -236,7 +233,7 @@ EventFn levelKeyHandler(const MenuCtx& ctx, std::shared_ptr<Level> lvl, FocusAxi
             }
             if (e.vk == Key::kLeft && !lvl->parentKey.empty()) {
                 setOpen(ctx, lvl->parentKey, false);
-                requestFocus(lvl->parentNode);
+                requestFocus(lvl->parentNode, true);
                 e.stop();
                 return true;
             }
@@ -292,10 +289,9 @@ NodeRef emitItemNode(const MenuCtx& ctx, const MenuItem& item, int depth, bool o
     v->fgDisabled = Tok::color(Tk::kColorTextDisabled);
     v->hoverBg = Tok::color(Tk::kColorBgHover);
     v->activeBg = Tok::color(Tk::kColorPrimarySubtle);
-    v->focusRing = Tok::color(Tk::kColorPrimary).withAlpha(0.35f);
 
     Modifier im;
-    im.fixedHeight(v->height);
+    im.fixedHeight(v->height).radius(v->radius);
     if (style.width > 0.f) im.fixedWidth(style.width);
     im.cursorShape(item.disabled ? CursorShape::NotAllowed : CursorShape::Hand);
 
@@ -366,6 +362,7 @@ NodeRef emitLevel(const MenuCtx& ctx, const std::vector<MenuItem>& items, int de
     spec.kind = ComponentKind::Menu;
     spec.layout = bar ? LayoutKind::Row : LayoutKind::Column;
     spec.focusable = true;
+    spec.customFocusRing = true;  // 容器仅负责将键盘焦点转发至子项，自身不绘外焦环
     spec.onEvent = levelKeyHandler(ctx, lvl, bar ? FocusAxis::Horizontal : FocusAxis::Vertical);
     spec.semantics = &sem;
     lvl->self = Emit(spec, std::move(m), [&] {

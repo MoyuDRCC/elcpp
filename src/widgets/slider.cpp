@@ -670,6 +670,7 @@ void Slider(const SliderProps& props, Modifier m) {
     spec.draw = drawSlider;
     spec.interactionPaint = disabled ? InteractionPaintPolicy::None : InteractionPaintPolicy::Animated;
     spec.focusable = !disabled;
+    spec.customFocusRing = true;  // 滑块拇指已自绘圆形焦点光晕，外沿不再叠加矩形焦环
     spec.hitSlop = Tok::number(Tk::kSpaceXs);
     spec.onEvent = disabledGuard(disabled, std::move(handler));
     spec.semantics = &sem;

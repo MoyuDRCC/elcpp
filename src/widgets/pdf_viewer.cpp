@@ -931,6 +931,7 @@ void PdfViewer(const PdfViewerProps& props, Modifier m) {
                 spec.visual = vis;
                 spec.draw = drawPdfCanvas;
                 spec.focusable = true;
+                spec.customFocusRing = true;  // PDF 视口画布不绘外沿根焦环
                 spec.captureKeys = true;
                 spec.onEvent = [st, bumpUi, floating = props.floatingZoomControls, onZoom = props.onZoomChange,
                                 onPage = props.onPageChange](Event& e) -> bool {

@@ -385,7 +385,7 @@ void Mention(const MentionProps& props, Modifier m) {
         if (onSelectWithPrefix) onSelectWithPrefix(item, pfx);
         if (refocusInput && inputNodeRef.valid()) {
             const NodeRef target = inputNodeRef;
-            postDelayed(0.0, [target] { requestFocus(target, true); });
+            postDelayed(0.0, [target] { requestFocus(target, false); });
         }
     };
 
@@ -546,7 +546,7 @@ void Mention(const MentionProps& props, Modifier m) {
         lastFocusSeq.mutate() = props.focusRequestSeq;
         if (inputNodeRef.valid()) {
             const NodeRef target = inputNodeRef;
-            postDelayed(0.0, [target] { requestFocus(target, true); });
+            postDelayed(0.0, [target] { requestFocus(target, false); });
         }
     }
 
@@ -747,7 +747,7 @@ void Mention(const MentionProps& props, Modifier m) {
                     syncSuggestionsAt(next, static_cast<size_t>(std::max(0, nextCaret)), true);
                     if (inputNodeRef.valid()) {
                         const NodeRef target = inputNodeRef;
-                        postDelayed(0.0, [target] { requestFocus(target, true); });
+                        postDelayed(0.0, [target] { requestFocus(target, false); });
                     }
                 };
             props.headerSlot(snap.matchedPrefix, curQuery, replaceQuery);

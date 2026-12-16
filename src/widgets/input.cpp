@@ -324,19 +324,6 @@ void drawInput(const void* raw, Canvas& c) {
             c.strokeRoundRect(v.bounds, v.corners, v.focusBorder.withAlpha(0.75f * f), v.borderWidth);
         }
     } else {
-        if (v.focusRing && (f > 0.01f || v.invalid)) {
-            const float ringT = v.invalid ? std::max(f, 0.55f) : f;
-            const float pad = 1.5f + (1.f - ringT) * 1.5f;
-            const Corners ringCorners{
-                v.corners.tl > 0.f ? v.corners.tl + pad : 0.f,
-                v.corners.tr > 0.f ? v.corners.tr + pad : 0.f,
-                v.corners.br > 0.f ? v.corners.br + pad : 0.f,
-                v.corners.bl > 0.f ? v.corners.bl + pad : 0.f,
-            };
-            const float ringAlpha = v.invalid ? ((dark ? 0.24f : 0.14f) * (0.45f + 0.55f * f))
-                                              : ((dark ? 0.24f : 0.14f) * f);
-            c.strokeRoundRect(v.bounds.inset(-pad), ringCorners, v.focusBorder.withAlpha(ringAlpha), 2.f);
-        }
         if (!v.transparent) {
             c.fillRoundRect(v.bounds, v.corners, v.bg.mix(v.focusBg, f));
         }
@@ -1181,7 +1168,7 @@ void Input(const InputProps& props, Modifier m) {
     if (bridge && bridge->outNode) *bridge->outNode = fieldNode;
     if (props.autoFocus && !x.autoFocused && !disabled && fieldNode.valid()) {
         x.autoFocused = true;
-        postDelayed(0.0, [fieldNode] { requestFocus(fieldNode, true); });
+        postDelayed(0.0, [fieldNode] { requestFocus(fieldNode, false); });
     }
 }
 

@@ -511,8 +511,9 @@ def build_sdf_quad_vert() -> list[int]:
     kind = a_xf1[2]
     stroke_w = a_xf1[3]
     dpi = s.max(a_extra[3], s.f32(1.0))
-    # SDF 图元外扩 1.5px（保障旋转/抗锯齿边不裁切）；直线按两端点盒 + 半线宽 + 1.5px 构造包围盒
+    # SDF 图元外扩 1.5px（保障旋转/抗锯齿边不裁切）；直线与 StrokeRect 额外补足半线宽，避免高 DPI 宽描边外缘被裁切
     aa_pad = s.f32(1.5) / dpi
+    is_stroke = s.band(kind.ge(s.f32(0.5)), kind.lt(s.f32(1.5)))
     is_line = kind.ge(s.f32(5.5))
     is_tex = s.band(kind.ge(s.f32(2.5)), kind.lt(s.f32(5.5)))
 
@@ -520,14 +521,15 @@ def build_sdf_quad_vert() -> list[int]:
     line_y0 = s.min(a_bounds[1], a_bounds[3])
     line_x1 = s.max(a_bounds[0], a_bounds[2])
     line_y1 = s.max(a_bounds[1], a_bounds[3])
-    line_pad = stroke_w * s.f32(0.5) + aa_pad
+    stroke_pad = stroke_w * s.f32(0.5) + aa_pad
 
     box_x0 = s.select(is_line, line_x0, a_bounds[0])
     box_y0 = s.select(is_line, line_y0, a_bounds[1])
     box_w = s.select(is_line, line_x1 - line_x0, a_bounds[2])
     box_h = s.select(is_line, line_y1 - line_y0, a_bounds[3])
 
-    pad = s.select(is_line, line_pad, s.select(is_tex, s.f32(0.0), aa_pad))
+    non_line_pad = s.select(is_stroke, stroke_pad, s.select(is_tex, s.f32(0.0), aa_pad))
+    pad = s.select(is_line, stroke_pad, non_line_pad)
     lx = box_x0 - pad + cx * (box_w + pad * s.f32(2.0))
     ly = box_y0 - pad + cy * (box_h + pad * s.f32(2.0))
 

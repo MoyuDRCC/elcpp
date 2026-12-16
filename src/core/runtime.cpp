@@ -583,8 +583,7 @@ void View::compose() {
             }
             if (!overlays_.empty()) layoutOverlays();
             if (mouse_.x >= 0.f && mouse_.y >= 0.f) updateHover(mouse_);
-            const bool hasRootFocusRing = focused_ && focused_->focusVisible() && !focused_->customFocusRing();
-            if (!overlays_.empty() || !nativeSurfaces_.empty() || hasRootFocusRing) {
+            if (!overlays_.empty() || !nativeSurfaces_.empty() || hasVisibleRootFocusRing()) {
                 composer_.dirtyPaint = true;
                 composer_.paintDirtyFull = true;
                 composer_.paintDirtyRects.clear();
@@ -845,16 +844,15 @@ void View::paintAll(Canvas& c, const Rect* partialDip) {
         }
     }
 
-    // 焦点环由根覆盖层统一绘制，避免被父节点裁剪（05 §5、评审 R11）
-    // 已自绘聚焦光晕的控件（Input / Select）不再重复叠加；跟随 focusRingT_ 平滑淡入并轻微收束
-    if (focused_ && focused_->focusVisible() && !focused_->customFocusRing() && focusRingT_ > 0.01f) {
+    // 键盘焦点环由根覆盖层统一绘制，避免被父节点裁剪（已自绘聚焦态或线宽为 0 时不绘制）
+    // 描边为内描边：外扩 pad = w 使内缘紧贴控件外沿无缝隙，外圆角取 effRadius + pad 保证四角严格同心
+    if (hasVisibleRootFocusRing() && focusRingT_ > 0.01f) {
         const float w = Tok::number(Tk::kFocusRingWidth);
         const Color ring = Tok::color(Tk::kColorPrimary).withAlpha(0.36f * focusRingT_);
         const Rect r = nodeLocalToWindowRect(*focused_, { 0.f, 0.f, focused_->abs.w, focused_->abs.h });
-        const float pad = 2.f + (1.f - focusRingT_) * 2.5f;
+        const float pad = w;
         const Rect ringRect{ r.x - pad, r.y - pad, r.w + 2.f * pad, r.h + 2.f * pad };
-        const Rect ringBounds{ ringRect.x - w, ringRect.y - w, ringRect.w + 2.f * w, ringRect.h + 2.f * w };
-        if (!isPartial || !ringBounds.intersect(paintCull).empty()) {
+        if (!isPartial || !ringRect.inset(-2.f).intersect(paintCull).empty()) {
             float radius = Tok::number(Tk::kRadiusMd);
             switch (focused_->kind) {
                 case ComponentKind::Button:   radius = Tok::number(Tk::kButtonRadius); break;
@@ -866,7 +864,9 @@ void View::paintAll(Canvas& c, const Rect* partialDip) {
                 default: break;
             }
             if (focused_->mod.set & kModRadius) radius = focused_->mod.corner;
-            c.strokeRoundRect(ringRect, radius + pad * 0.5f, ring, w);
+            const float effRadius = std::min(std::max(0.f, radius), std::min(r.w, r.h) * 0.5f);
+            const float ringRadius = effRadius > 0.f ? (effRadius + pad) : 0.f;
+            c.strokeRoundRect(ringRect, ringRadius, ring, w);
         }
     }
 
@@ -1457,8 +1457,7 @@ void View::advanceTransitions(double nowMs) {
         if (!overlays_.empty()) layoutOverlays();
         // 平滑滚动改变子节点视口位置后同步刷新悬停目标，避免已滚走的列表行继续持有 hover 或延时弹框
         if (mouse_.x >= 0.f && mouse_.y >= 0.f) updateHover(mouse_);
-        const bool hasRootFocusRing = focused_ && focused_->focusVisible() && !focused_->customFocusRing();
-        if (!overlays_.empty() || !nativeSurfaces_.empty() || hasRootFocusRing) {
+        if (!overlays_.empty() || !nativeSurfaces_.empty() || hasVisibleRootFocusRing()) {
             // 含浮层、原生子窗口或根绘制键盘焦点环时滚动需整窗同步遮挡与几何
             markPaintDirty();
         }
@@ -1480,14 +1479,29 @@ void View::advanceTransitions(double nowMs) {
         focusRingNode_ = focused_;
         focusRingT_ = 0.f;
     }
-    const bool showRing = focused_ && focused_->focusVisible() && !focused_->customFocusRing();
-    stepScalar(focusRingT_, showRing ? 1.f : 0.f, 45.f, focused_, focused_ ? focused_->abs : Rect{}, 12.f);
+    const bool showRing = hasVisibleRootFocusRing();
+    const float ringOutset = std::max(12.f, Tok::number(Tk::kFocusRingWidth) + 4.f);
+    if (!showRing) {
+        // 焦环不可见时直接归零，避免触发约 250ms 的无效隐形衰减帧
+        if (focusRingT_ > 0.f) {
+            focusRingT_ = 0.f;
+            if (focused_) markNodePaintDirty(*focused_, focused_->abs, ringOutset);
+            else markPaintDirty();
+        }
+    } else {
+        stepScalar(focusRingT_, 1.f, 45.f, focused_, focused_->abs, ringOutset);
+    }
 
     if (running) {
         if (window_) window_->requestFrame();
     } else if (soonestWakeMs > 0.0) {
         if (window_) window_->requestFrameAt(soonestWakeMs / 1000.0);
     }
+}
+
+bool View::hasVisibleRootFocusRing() const {
+    return focused_ && focused_->focusVisible() && !focused_->customFocusRing() &&
+           Tok::number(Tk::kFocusRingWidth) > 0.f;
 }
 
 void View::updateCaretBlink() {
@@ -1741,6 +1755,12 @@ NodeRef focusedNode() {
     if (!view) return {};
     detail::Node* node = view->focused();
     return node ? NodeRef{ reinterpret_cast<void*>(static_cast<uintptr_t>(node->elementId)) } : NodeRef{};
+}
+
+bool isFocusVisible() {
+    detail::View* view = detail::currentViewOrNull();
+    detail::Node* node = view ? view->focused() : nullptr;
+    return node != nullptr && node->focusVisible();
 }
 
 uint32_t focusedNodeId() {

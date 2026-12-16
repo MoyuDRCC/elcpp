@@ -1015,6 +1015,7 @@ void Table(const TableProps& props, Modifier m) {
 
     EmitSpec root = specOf(LayoutKind::Column);
     root.focusable = props.keyboardNavigation;
+    root.customFocusRing = true;  // 表格内由活动行指示焦点，外沿不再叠加根焦环
     root.semantics = &tableSem;
     if (props.keyboardNavigation) {
         root.onEvent = table_ops::makeTableKeyHandler(

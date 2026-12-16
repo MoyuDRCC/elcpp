@@ -270,14 +270,6 @@ void drawInputTag(const void* raw, Canvas& c) {
     const bool dark = Theme::current().dark();
     const float radius = Tok::number(Tk::kInputRadius);
 
-    if (f > 0.01f || v.invalid) {
-        const float ringT = v.invalid ? std::max(f, 0.55f) : f;
-        const float pad = 1.5f + (1.f - ringT) * 1.5f;
-        const Color ringColor = v.invalid ? Tok::color(Tk::kColorDanger) : Tok::color(Tk::kColorBorderFocus);
-        const float ringAlpha = v.invalid ? ((dark ? 0.24f : 0.14f) * (0.45f + 0.55f * f))
-                                          : ((dark ? 0.24f : 0.14f) * f);
-        c.strokeRoundRect(v.bounds.inset(-pad), radius + pad, ringColor.withAlpha(ringAlpha), 2.f);
-    }
     const Color bgPage = Tok::color(Tk::kColorBgPage);
     const Color bgCard = Tok::color(Tk::kColorBgCard);
     const Color bgIdle = v.disabled ? bgPage : (dark ? bgPage.mix(bgCard, 0.35f) : bgCard);
@@ -286,13 +278,14 @@ void drawInputTag(const void* raw, Canvas& c) {
     const Color borderBase = Tok::color(Tk::kColorBorderBase);
     const Color borderHover = dark ? borderBase.mix(Color(0xFFFFFFFFu), 0.16f)
                                    : borderBase.mix(Color(0xFF000000u), 0.16f);
-    const Color focusBorder = v.invalid ? Tok::color(Tk::kColorDanger) : Tok::color(Tk::kColorBorderFocus);
-    const Color idleBorder = v.invalid ? Tok::color(Tk::kColorDanger)
-                                       : (v.disabled ? Tok::color(Tk::kColorBorderLight) : borderBase);
+    const Color focusBorder = Tok::color(Tk::kColorBorderFocus);
+    const Color idleBorder = v.disabled ? Tok::color(Tk::kColorBorderLight) : borderBase;
     const float bw = v.invalid ? Tok::number(Tk::kInputBorderWidthFocus)
                                : (Tok::number(Tk::kInputBorderWidth) +
                                   (Tok::number(Tk::kInputBorderWidthFocus) - Tok::number(Tk::kInputBorderWidth)) * f);
-    c.strokeRoundRect(v.bounds, radius, idleBorder.mix(borderHover, h).mix(focusBorder, f), bw);
+    const Color border = v.invalid ? Tok::color(Tk::kColorDanger)
+                                   : idleBorder.mix(borderHover, h).mix(focusBorder, f);
+    c.strokeRoundRect(v.bounds, radius, border, bw);
 
     const bool closable = !v.disabled && !v.readonly;
     const TagLayoutMetrics m{ v.height, v.padX, v.tagH, v.tagPadX, v.tagGap,

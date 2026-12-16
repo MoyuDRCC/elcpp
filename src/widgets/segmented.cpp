@@ -463,7 +463,7 @@ void Segmented(const SegmentedProps& props, Modifier m) {
                     else if (e.vk == Key::kHome) target = edgeEnabledMeta(*meta, false);
                     else if (e.vk == Key::kEnd) target = edgeEnabledMeta(*meta, true);
                     if (target >= 0) {
-                        if (target < static_cast<int>(refs->size())) requestFocus((*refs)[static_cast<size_t>(target)]);
+                        if (target < static_cast<int>(refs->size())) requestFocus((*refs)[static_cast<size_t>(target)], true);
                         if (onChange) onChange((*meta)[static_cast<size_t>(target)].key);
                         e.stop();
                         return true;

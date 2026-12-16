@@ -187,14 +187,16 @@ bool setNodeTransform(NodeRef ref, Point translate, float scaleX, float scaleY,
                       float originX = 0.f, float originY = 0.f, float rotationDeg = 0.f);
 // 将当前焦点节点 abs 空间内的光标矩形经全链路仿射变换换算至窗口 DIP 并上报平台 IME，返回窗口矩形
 Rect setFocusedImeRect(const Rect& rectInNodeAbs);
-// 请求把键盘焦点移到指定节点（roving tabindex / 菜单与标签页方向键）；节点不存在时忽略
-void requestFocus(NodeRef ref, bool keyboard = true);
+// 请求把焦点移到指定节点；默认按非键盘落焦处理（不强亮键盘焦环），键盘导航路径显式传 keyboard = true
+void requestFocus(NodeRef ref, bool keyboard = false);
 // 将焦点移至指定容器内的首个可聚焦后代（表单校验失败自动定位到对应控件）
 bool focusFirstIn(NodeRef container, bool keyboard = false);
 // 向上查找最近滚动祖先并将目标节点滚入视口（表单校验/锚点定位用）
 bool scrollNodeIntoView(NodeRef ref, float margin = 12.f);
-// 当前键盘焦点节点；没有焦点或不在当前窗口时返回空
+// 当前焦点节点；没有焦点或不在当前窗口时返回空
 NodeRef focusedNode();
+// 当前焦点是否处于键盘导航可见态（用于容器向子项转发焦点时保留来源，避免鼠标点击误升焦）
+bool isFocusVisible();
 // 当前焦点节点的跨帧稳定 id（不随树前部增删与 elementId 重排而漂移；0 = 无焦点）
 uint32_t focusedNodeId();
 void requestFocusById(uint32_t id, bool keyboard = false);
