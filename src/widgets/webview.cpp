@@ -416,17 +416,17 @@ struct WebViewHolder : std::enable_shared_from_this<WebViewHolder> {
     float lastDpiScale = 1.f;
     uint32_t paddingClickToken = 0;
     ImageHandle snapshotHandle{};
-    // 虚拟视口切换平滑缩放过渡态（零 compose，绘制期临界阻尼弹簧步进 + 帧末 DComp 同帧锁相）
+    // 虚拟视口切换平滑缩放过渡态（零 compose，绘制期双轴居中临界阻尼弹簧 + 物理像素对齐 + 帧末 DComp 同帧锁相）
     bool hasStageState = false;
     bool stageAnimating = false;
     WebViewVirtualViewport lastAnimViewport{};
-    Rect animStageRel{};          // 相对控件局部坐标 (r.x, r.y) 的当前舞台矩形
-    float velStageX = 0.f;
-    float velStageY = 0.f;
+    float animStageW = 0.f;       // 居中舞台当前宽（DIP），左右边距由 (r.w - w) * 0.5 对称推导，消除四轴异时落定抖动
+    float animStageH = 0.f;       // 居中舞台当前高（DIP），上下边距由 (r.h - h) * 0.5 对称推导
     float velStageW = 0.f;
     float velStageH = 0.f;
     float animEmulatedT = 0.f;    // 0 = 满铺自适应，1 = 居中虚拟舞台（平滑淡入阴影与圆角）
     float velEmulatedT = 0.f;
+    float lastStageRadius = 0.f;  // 记住仿真态圆角半径，退回自适应时同步按 animEmulatedT 平滑收敛至 0
     double lastStageAnimMs = 0.0;
     WebViewStageLayout activeStageWindow{};
 
@@ -544,23 +544,25 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
     if (h.visibleProp && host->available() && host->isCompositionMode()) {
         const WebViewVirtualViewport vp = host->virtualViewport();
         const WebViewStageLayout targetSt = computeWebViewStageLayout(r, vp);
-        const Rect targetRel{ targetSt.stageDip.x - r.x, targetSt.stageDip.y - r.y,
-                              targetSt.stageDip.w, targetSt.stageDip.h };
+        const float targetW = targetSt.stageDip.w;
+        const float targetH = targetSt.stageDip.h;
         const float targetEmulatedT = targetSt.emulated ? 1.f : 0.f;
 
         if (!h.hasStageState) {
             h.hasStageState = true;
             h.lastAnimViewport = vp;
-            h.animStageRel = targetRel;
+            h.animStageW = targetW;
+            h.animStageH = targetH;
             h.animEmulatedT = targetEmulatedT;
             h.stageAnimating = false;
             h.lastStageAnimMs = 0.0;
         } else if (vp != h.lastAnimViewport) {
             h.lastAnimViewport = vp;
             if (isReducedMotion()) {
-                h.animStageRel = targetRel;
+                h.animStageW = targetW;
+                h.animStageH = targetH;
                 h.animEmulatedT = targetEmulatedT;
-                h.velStageX = h.velStageY = h.velStageW = h.velStageH = h.velEmulatedT = 0.f;
+                h.velStageW = h.velStageH = h.velEmulatedT = 0.f;
                 h.stageAnimating = false;
                 h.lastStageAnimMs = 0.0;
             } else {
@@ -571,12 +573,14 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
 
         if (h.stageAnimating) {
             const double nowMs = animationNowMs();
+            // 首帧按 8.3ms 轻起步避免 16ms 跳步，后续帧夹在 [1, 33.3]ms 抵消浏览器异步重排带来的帧间隔抖动
             const float dtSec = (h.lastStageAnimMs > 0.0
-                                     ? static_cast<float>(std::clamp(nowMs - h.lastStageAnimMs, 1.0, 48.0))
-                                     : 16.f) / 1000.f;
+                                     ? static_cast<float>(std::clamp(nowMs - h.lastStageAnimMs, 1.0, 33.3))
+                                     : 8.33f) / 1000.f;
             h.lastStageAnimMs = nowMs;
-            const SpringSpec geomSpec = SpringSpec::fromResponse(0.24f, 1.0f, 0.35f, 12.f);
-            const SpringSpec fadeSpec = SpringSpec::fromResponse(0.24f, 1.0f, 0.005f, 0.05f);
+            // 仅对宽/高做双轴对称弹簧并收紧止步阈值（0.05 DIP / 1.0 DIP/s），彻底消除左右边先后停步造成的偏斜抖动
+            const SpringSpec geomSpec = SpringSpec::fromResponse(0.24f, 1.0f, 0.05f, 1.0f);
+            const SpringSpec fadeSpec = SpringSpec::fromResponse(0.24f, 1.0f, 0.004f, 0.04f);
             auto stepF = [&](float& val, float& vel, float target, const SpringSpec& sp) -> bool {
                 SpringState st{ val, vel };
                 const bool moving = st.step(target, sp, dtSec);
@@ -585,26 +589,32 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
                 return moving;
             };
             bool moving = false;
-            moving |= stepF(h.animStageRel.x, h.velStageX, targetRel.x, geomSpec);
-            moving |= stepF(h.animStageRel.y, h.velStageY, targetRel.y, geomSpec);
-            moving |= stepF(h.animStageRel.w, h.velStageW, targetRel.w, geomSpec);
-            moving |= stepF(h.animStageRel.h, h.velStageH, targetRel.h, geomSpec);
+            moving |= stepF(h.animStageW, h.velStageW, targetW, geomSpec);
+            moving |= stepF(h.animStageH, h.velStageH, targetH, geomSpec);
             moving |= stepF(h.animEmulatedT, h.velEmulatedT, targetEmulatedT, fadeSpec);
-            h.animStageRel.w = std::clamp(h.animStageRel.w, 2.f, std::max(2.f, r.w));
-            h.animStageRel.h = std::clamp(h.animStageRel.h, 2.f, std::max(2.f, r.h));
-            h.animStageRel.x = std::clamp(h.animStageRel.x, 0.f, std::max(0.f, r.w - h.animStageRel.w));
-            h.animStageRel.y = std::clamp(h.animStageRel.y, 0.f, std::max(0.f, r.h - h.animStageRel.h));
+            h.animStageW = std::clamp(h.animStageW, 2.f, std::max(2.f, r.w));
+            h.animStageH = std::clamp(h.animStageH, 2.f, std::max(2.f, r.h));
             h.animEmulatedT = std::clamp(h.animEmulatedT, 0.f, 1.f);
             h.stageAnimating = moving;
             // 过渡期走整窗重绘以确保帧末 nativeSurfaces_（syncAtFrameEnd）每帧锁相提交 DComp 变换
             if (moving) requestRedraw();
             else h.lastStageAnimMs = 0.0;
         } else {
-            h.animStageRel = targetRel;
+            h.animStageW = targetW;
+            h.animStageH = targetH;
             h.animEmulatedT = targetEmulatedT;
         }
 
-        const Rect curStage{ r.x + h.animStageRel.x, r.y + h.animStageRel.y, h.animStageRel.w, h.animStageRel.h };
+        // 将舞台四边统一对齐至物理像素网格，消除 1px 边框亚像素闪烁及 UI 挖洞与底层 DComp Visual 间的 ±0.5px 错缝
+        const float dpi = std::max(1.f, c.dpiScale());
+        auto snapPx = [dpi](float v) { return std::round(v * dpi) / dpi; };
+        const float sx0 = std::clamp(snapPx(r.x + (r.w - h.animStageW) * 0.5f), r.x, r.right() - 2.f);
+        const float sy0 = std::clamp(snapPx(r.y + (r.h - h.animStageH) * 0.5f), r.y, r.bottom() - 2.f);
+        const float sx1 = std::clamp(snapPx(r.x + (r.w + h.animStageW) * 0.5f), sx0 + 2.f, r.right());
+        const float sy1 = std::clamp(snapPx(r.y + (r.h + h.animStageH) * 0.5f), sy0 + 2.f, r.bottom());
+        const Rect curStage =
+            (h.stageAnimating || targetSt.emulated) ? Rect{ sx0, sy0, sx1 - sx0, sy1 - sy0 } : targetSt.stageDip;
+
         const float logicalW = vp.active() ? static_cast<float>(vp.width) : std::max(1.f, r.w);
         const float logicalH = vp.active() ? static_cast<float>(vp.height) : std::max(1.f, r.h);
         // 过渡期按当前舞台宽度等比缩放（fit-width），保证网页横向内容完整不裁切、缩放观感自然；
@@ -613,7 +623,7 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
                                    ? std::max(0.05f, curStage.w / logicalW)
                                    : targetSt.displayScale;
         const float coveredH = h.stageAnimating
-                                   ? std::clamp(logicalH * curScale, 2.f, curStage.h)
+                                   ? std::clamp(snapPx(logicalH * curScale), 2.f, curStage.h)
                                    : curStage.h;
         const bool hasBottomSlack = (curStage.h - coveredH) > 0.5f;
         const Rect coveredRect{ curStage.x, curStage.y, curStage.w, coveredH };
@@ -624,21 +634,34 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
         };
 
         const float rad = std::max(0.f, v.cornerRadius);
-        const Corners outerRadii = v.hasToolbar ? Corners{ 0.f, 0.f, rad, rad } : Corners(rad);
+        if (targetSt.emulated) h.lastStageRadius = rad;
+        const Corners outerRadii = v.hasToolbar ? Corners{ 0.f, 0.f, rad, rad } : Corners(0.f);
+        // 奇数物理像素线宽（如 100% DPI 下 1px）内缩半物理像素落于像素中心，彻底杜绝移动期描边粗细闪烁
+        const bool oddStrokePx = (static_cast<int>(std::lround(dpi)) % 2) != 0;
+        const float strokeInset = oddStrokePx ? (0.5f / dpi) : 0.f;
+        const Rect strokeRect = (strokeInset > 0.f && curStage.w > 2.f && curStage.h > 2.f)
+                                    ? curStage.inset(strokeInset)
+                                    : curStage;
         if (h.animEmulatedT > 0.01f || hasBottomSlack) {
             // 虚拟视口居中舞台：绘制柔和底板、过渡阴影与边框，仅在活网页覆盖矩形内挖洞透出 GPU 缩放后的活网页
             if (h.animEmulatedT > 0.01f) {
                 const Color stageBg = (Theme::current().dark() ? Color(0xFF0C0F17u) : Color(0xFFEEF2F7u))
                                           .withAlpha(h.animEmulatedT);
                 c.fillRoundRect(r, outerRadii, stageBg);
-                c.strokeRoundRect(r, outerRadii, Tok::color(Tk::kColorBorderLight).withAlpha(h.animEmulatedT), 1.f);
+                if (v.hasToolbar) {
+                    c.strokeRoundRect(r, outerRadii,
+                                      Tok::color(Tk::kColorBorderLight).scaleAlpha(h.animEmulatedT), 1.f);
+                }
             }
-            const float topRad = v.hasToolbar ? (rad * h.animEmulatedT) : rad;
-            const Corners stageRadii{ topRad, topRad, rad, rad };
+            const float targetCardRad = targetSt.emulated ? rad : h.lastStageRadius;
+            const float effRad = v.hasToolbar ? rad : (targetCardRad * h.animEmulatedT);
+            const float topRad = v.hasToolbar ? (rad * h.animEmulatedT) : effRad;
+            const Corners stageRadii{ topRad, topRad, effRad, effRad };
             if (h.animEmulatedT > 0.01f) {
+                // 阴影 9-slice 瓦片复用稳态圆角并仅做透明度渐变，避免过渡期逐帧重建高斯模糊位图引发掉帧
                 const Color shadowCol = (Theme::current().dark() ? Color(0x52000000u) : Color(0x1E0F172Au))
                                             .withAlpha((Theme::current().dark() ? 0.32f : 0.12f) * h.animEmulatedT);
-                c.drawShadow(curStage, rad, 14.f, 0.f, 4.f, shadowCol, true);
+                c.drawShadow(curStage, targetCardRad, 14.f, 0.f, 4.f, shadowCol, true);
             }
             if (hasBottomSlack) {
                 c.fillRoundRect(curStage, stageRadii, Tok::color(Tk::kColorBgPage));
@@ -646,7 +669,7 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
             } else {
                 c.punchHole(curStage, stageRadii, 1.f);
             }
-            c.strokeRoundRect(curStage, stageRadii,
+            c.strokeRoundRect(strokeRect, stageRadii,
                               h.animEmulatedT > 0.01f ? Tok::color(Tk::kColorBorderBase)
                                                       : Tok::color(Tk::kColorBorderLight),
                               1.f);
@@ -654,7 +677,7 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
         }
         c.punchHole(curStage, outerRadii, 1.f);
         if (rad > 0.f) {
-            c.strokeRoundRect(curStage, outerRadii, Tok::color(Tk::kColorBorderLight), 1.f);
+            c.strokeRoundRect(strokeRect, outerRadii, Tok::color(Tk::kColorBorderLight), 1.f);
         }
         return;
     }

@@ -1507,16 +1507,17 @@ private:
                     controller_->put_Bounds(cr);
                 }
                 const float dispScale = st.displayScale;
-                const int stageFx = static_cast<int>(std::lround(st.stageDip.x * effDpi));
-                const int stageFy = static_cast<int>(std::lround(st.stageDip.y * effDpi));
+                // 与上层已像素对齐的 punchHole 保持精确浮点平移坐标，消除整数四舍五入导致的 ±0.5px 边缝抖动
+                const float stageFx = st.stageDip.x * effDpi;
+                const float stageFy = st.stageDip.y * effDpi;
                 const float invScale = (dispScale > 1e-4f) ? (1.f / dispScale) : 1.f;
-                const float vl = std::clamp((stageVis.x * effDpi - static_cast<float>(stageFx)) * invScale,
+                const float vl = std::clamp((stageVis.x * effDpi - stageFx) * invScale,
                                             0.f, static_cast<float>(logicalW));
-                const float vt = std::clamp((stageVis.y * effDpi - static_cast<float>(stageFy)) * invScale,
+                const float vt = std::clamp((stageVis.y * effDpi - stageFy) * invScale,
                                             0.f, static_cast<float>(logicalH));
-                const float vr = std::clamp((stageVis.right() * effDpi - static_cast<float>(stageFx)) * invScale,
+                const float vr = std::clamp((stageVis.right() * effDpi - stageFx) * invScale,
                                             vl, static_cast<float>(logicalW));
-                const float vb = std::clamp((stageVis.bottom() * effDpi - static_cast<float>(stageFy)) * invScale,
+                const float vb = std::clamp((stageVis.bottom() * effDpi - stageFy) * invScale,
                                             vt, static_cast<float>(logicalH));
                 // 过渡期圆角完全由上层 UI punchHole 抗锯齿遮罩承接，避免展开态底边方形拼接处被 DComp 二次裁角
                 const float rad = hasStageOverride_
@@ -1526,7 +1527,8 @@ private:
 
                 // 仅当 DComp 几何/变换/可见态实际变化时提交合成树，消除 60fps 动画期每帧冗余 Commit
                 const bool dcompDirty =
-                    !dcompStateValid_ || !lastDcompShown_ || stageFx != lastDcompFx_ || stageFy != lastDcompFy_ ||
+                    !dcompStateValid_ || !lastDcompShown_ ||
+                    std::fabs(stageFx - lastDcompFx_) > 0.05f || std::fabs(stageFy - lastDcompFy_) > 0.05f ||
                     std::fabs(dispScale - lastDcompScale_) > 1e-5f ||
                     std::fabs(vl - lastClipL_) > 0.05f || std::fabs(vt - lastClipT_) > 0.05f ||
                     std::fabs(vr - lastClipR_) > 0.05f || std::fabs(vb - lastClipB_) > 0.05f ||
@@ -1538,8 +1540,8 @@ private:
                         mat._12 = 0.f;
                         mat._21 = 0.f;
                         mat._22 = dispScale;
-                        mat._31 = static_cast<float>(stageFx);
-                        mat._32 = static_cast<float>(stageFy);
+                        mat._31 = stageFx;
+                        mat._32 = stageFy;
                         slotVisual_->SetOffsetX(0.f);
                         slotVisual_->SetOffsetY(0.f);
                         slotVisual_->SetTransform(mat);
@@ -1858,8 +1860,8 @@ private:
     bool stagePointerCaptured_ = false;
     bool dcompStateValid_ = false;
     bool lastDcompShown_ = false;
-    int lastDcompFx_ = 0;
-    int lastDcompFy_ = 0;
+    float lastDcompFx_ = 0.f;
+    float lastDcompFy_ = 0.f;
     float lastDcompScale_ = 1.f;
     float lastClipL_ = 0.f;
     float lastClipT_ = 0.f;

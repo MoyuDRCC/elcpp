@@ -175,7 +175,7 @@ public:
 
 private:
     bool createDeviceContext();
-    bool createSwapChain(HWND hwnd, UINT width, UINT height, IDCompositionTarget* reuseTarget = nullptr);
+    bool createSwapChain(HWND hwnd, UINT width, UINT height);
     bool resizeSwapChainBuffers(UINT allocW, UINT allocH);
     bool createTargetBitmap();
     bool createSoftwareTarget(UINT width, UINT height);
@@ -191,12 +191,12 @@ private:
     ComPtr<ID2D1DeviceContext> dc_;
     ComPtr<IDXGISwapChain1> swapChain_;
     ComPtr<IDCompositionTarget> dcompTarget_;
-    ComPtr<IDCompositionVisual> dcompVisual_;
-    // 按需底层合成目标（topmost=FALSE），仅在窗口挂载 WebView2 Composition 时启用
-    ComPtr<IDCompositionTarget> underlayTarget_;
+    // 单一 DComp 目标下分层容器：底层 underlayRootVisual_ 承接 WebView2 槽位，上层 dcompVisual_ 承接预乘 UI 交换链
+    // 开关 WebView 仅增删底层槽位节点，绝不销毁或重建交换链，彻底消除整窗闪烁
+    ComPtr<IDCompositionVisual> dcompRootVisual_;
     ComPtr<IDCompositionVisual> underlayRootVisual_;
+    ComPtr<IDCompositionVisual> dcompVisual_;
     int underlayRefCount_ = 0;
-    bool topmostPremultiplied_ = false;
     ComPtr<ID2D1Bitmap1> target_;
     ComPtr<IWICBitmap> wicBitmap_;
     Canvas* canvas_ = nullptr;
@@ -408,8 +408,12 @@ void SurfaceD2D::releaseTarget() {
 
 void SurfaceD2D::releaseComposition() {
     if (dcompVisual_) dcompVisual_->SetContent(nullptr);
+    if (underlayRootVisual_) underlayRootVisual_->RemoveAllVisuals();
+    if (dcompRootVisual_) dcompRootVisual_->RemoveAllVisuals();
     if (dcompTarget_) dcompTarget_->SetRoot(nullptr);
     dcompVisual_.Reset();
+    underlayRootVisual_.Reset();
+    dcompRootVisual_.Reset();
     dcompTarget_.Reset();
     if (dcompBound_ && renderer_.dcompDevice()) renderer_.dcompDevice()->Commit();
     dcompBound_ = false;
@@ -420,10 +424,6 @@ void SurfaceD2D::releaseDeviceResources() {
     destroyCanvas();
     releaseTarget();
     releaseComposition();
-    if (underlayRootVisual_) underlayRootVisual_->RemoveAllVisuals();
-    if (underlayTarget_) underlayTarget_->SetRoot(nullptr);
-    underlayRootVisual_.Reset();
-    underlayTarget_.Reset();
     swapChain_.Reset();
     dc_.Reset();
     rt_.Reset();
@@ -439,17 +439,8 @@ void SurfaceD2D::releaseDeviceResources() {
     invalidateBufferState(true);
 }
 
-bool SurfaceD2D::createSwapChain(HWND hwnd, UINT width, UINT height, IDCompositionTarget* reuseTarget) {
-    if (!reuseTarget) {
-        releaseComposition();
-    } else {
-        // 复用既有 DComp Target 时不提前 Commit 空树，保持上一帧画面直到新交换链首帧 Present 原子切换
-        if (dcompVisual_) dcompVisual_->SetContent(nullptr);
-        dcompVisual_.Reset();
-        dcompTarget_.Reset();
-        dcompBound_ = false;
-        dcompCommitPending_ = false;
-    }
+bool SurfaceD2D::createSwapChain(HWND hwnd, UINT width, UINT height) {
+    releaseComposition();
     swapChain_.Reset();
     allocWidth_ = 0;
     allocHeight_ = 0;
@@ -466,34 +457,32 @@ bool SurfaceD2D::createSwapChain(HWND hwnd, UINT width, UINT height, IDCompositi
     baseDesc.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
     baseDesc.BufferCount = kBufferCount;
     baseDesc.SwapEffect = DXGI_SWAP_EFFECT_FLIP_SEQUENTIAL;
-    baseDesc.AlphaMode = topmostPremultiplied_ ? DXGI_ALPHA_MODE_PREMULTIPLIED : DXGI_ALPHA_MODE_IGNORE;
+    baseDesc.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
 
     if (IDCompositionDevice* dcomp = renderer_.dcompDevice()) {
-        // Composition 交换链按协议固定使用 STRETCH，DComp 视觉树按交换链实际像素 1:1 合成，缩放时不拉伸
+        // Composition 交换链固定启用 PREMULTIPLIED + STRETCH，在单一 topmost=FALSE 目标内将 UI 层叠置于底层槽位之上：
+        // 未挖洞区域保持实底 ClearType，打开/关闭 WebView2 时仅增删 underlayRootVisual_ 子节点，零交换链重建与零闪屏
         DXGI_SWAP_CHAIN_DESC1 desc = baseDesc;
+        desc.AlphaMode = DXGI_ALPHA_MODE_PREMULTIPLIED;
         desc.Scaling = DXGI_SCALING_STRETCH;
 
         HRESULT hr =
             renderer_.dxgiFactory()->CreateSwapChainForComposition(renderer_.d3d(), &desc, nullptr, &swapChain_);
         if (SUCCEEDED(hr) && swapChain_) {
-            // 默认 topmost=FALSE 放于子 HWND 之下；挂载 WebView2 Composition 时按需切为 topmost=TRUE + 预乘 Alpha
-            if (reuseTarget) {
-                dcompTarget_ = reuseTarget;
-            } else {
-                hr = dcomp->CreateTargetForHwnd(hwnd, topmostPremultiplied_ ? TRUE : FALSE, &dcompTarget_);
-                if (FAILED(hr)) {
-                    // 若同帧刚释放同槽位 Target 尚未 Commit，补一次 Commit 后重试创建
-                    dcomp->Commit();
-                    hr = dcomp->CreateTargetForHwnd(hwnd, topmostPremultiplied_ ? TRUE : FALSE, &dcompTarget_);
-                }
-            }
+            hr = dcomp->CreateTargetForHwnd(hwnd, FALSE, &dcompTarget_);
+            if (SUCCEEDED(hr)) hr = dcomp->CreateVisual(&dcompRootVisual_);
+            if (SUCCEEDED(hr)) hr = dcomp->CreateVisual(&underlayRootVisual_);
             if (SUCCEEDED(hr)) hr = dcomp->CreateVisual(&dcompVisual_);
             if (SUCCEEDED(hr)) {
                 hr = dcompVisual_->SetClip(
                     D2D1::RectF(0.f, 0.f, static_cast<float>(width_), static_cast<float>(height_)));
             }
             if (SUCCEEDED(hr)) hr = dcompVisual_->SetContent(swapChain_.Get());
-            if (SUCCEEDED(hr)) hr = dcompTarget_->SetRoot(dcompVisual_.Get());
+            if (SUCCEEDED(hr)) hr = dcompRootVisual_->AddVisual(underlayRootVisual_.Get(), FALSE, nullptr);
+            if (SUCCEEDED(hr)) {
+                hr = dcompRootVisual_->AddVisual(dcompVisual_.Get(), TRUE, underlayRootVisual_.Get());
+            }
+            if (SUCCEEDED(hr)) hr = dcompTarget_->SetRoot(dcompRootVisual_.Get());
             if (SUCCEEDED(hr)) {
                 allocWidth_ = allocW;
                 allocHeight_ = allocH;
@@ -546,7 +535,7 @@ bool SurfaceD2D::createTargetBitmap() {
     const D2D1_BITMAP_PROPERTIES1 props = D2D1::BitmapProperties1(
         D2D1_BITMAP_OPTIONS_TARGET | D2D1_BITMAP_OPTIONS_CANNOT_DRAW,
         D2D1::PixelFormat(kSwapChainFormat,
-                          topmostPremultiplied_ ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE),
+                          dcompBound_ ? D2D1_ALPHA_MODE_PREMULTIPLIED : D2D1_ALPHA_MODE_IGNORE),
         dpi_, dpi_);
     if (FAILED(dc_->CreateBitmapFromDxgiSurface(surface.Get(), &props, &target_))) return false;
     dc_->SetTarget(target_.Get());
@@ -691,7 +680,7 @@ bool SurfaceD2D::resize(const PresentDesc& desc) {
     }
     if (!canvas_) {
         canvas_ = createCanvasD2D(rt_.Get(), dpi_, grayscale_);
-        if (canvas_ && topmostPremultiplied_) setCanvasCompositionPunchD2D(canvas_, true);
+        if (canvas_ && dcompBound_) setCanvasCompositionPunchD2D(canvas_, true);
     }
     return canvas_ != nullptr;
 }
@@ -699,46 +688,7 @@ bool SurfaceD2D::resize(const PresentDesc& desc) {
 void* SurfaceD2D::acquireCompositionUnderlay(void** outDevice) {
     if (outDevice) *outDevice = nullptr;
     IDCompositionDevice* dcomp = renderer_.dcompDevice();
-    if (renderer_.isSoftware() || !dcomp || !hwnd_) return nullptr;
-
-    if (underlayRefCount_ == 0) {
-        // 首次挂载无 Airspace 合成宿主：复接既有 topmost=FALSE 目标为 underlayTarget_，
-        // 同步暂存新 topmost=TRUE + PREMULTIPLIED 交换链，延后至下一帧 Present 后一次性 Commit，避免整窗闪烁
-        const bool wasNormal = !topmostPremultiplied_;
-        topmostPremultiplied_ = true;
-        if (wasNormal && swapChain_) {
-            releaseTarget();
-            if (dcompBound_ && dcompTarget_ && !underlayTarget_) {
-                underlayTarget_ = std::move(dcompTarget_);
-                if (dcompVisual_) dcompVisual_->SetContent(nullptr);
-                dcompVisual_.Reset();
-                dcompBound_ = false;
-                dcompCommitPending_ = false;
-            } else {
-                releaseComposition();
-            }
-            swapChain_.Reset();
-            if (!createSwapChain(hwnd_, width_ > 0 ? width_ : 1u, height_ > 0 ? height_ : 1u) ||
-                !createTargetBitmap()) {
-                topmostPremultiplied_ = false;
-                renderer_.markDeviceLost();
-                return nullptr;
-            }
-            if (canvas_) setCanvasCompositionPunchD2D(canvas_, true);
-        }
-    }
-    if (!underlayTarget_) {
-        if (FAILED(dcomp->CreateTargetForHwnd(hwnd_, FALSE, &underlayTarget_))) {
-            return nullptr;
-        }
-    }
-    if (!underlayRootVisual_) {
-        if (FAILED(dcomp->CreateVisual(&underlayRootVisual_)) ||
-            FAILED(underlayTarget_->SetRoot(underlayRootVisual_.Get()))) {
-            underlayRootVisual_.Reset();
-            return nullptr;
-        }
-    }
+    if (renderer_.isSoftware() || !dcomp || !dcompBound_ || !underlayRootVisual_) return nullptr;
 
     IDCompositionVisual* slot = nullptr;
     if (FAILED(dcomp->CreateVisual(&slot)) || !slot) return nullptr;
@@ -747,49 +697,19 @@ void* SurfaceD2D::acquireCompositionUnderlay(void** outDevice) {
         return nullptr;
     }
     ++underlayRefCount_;
-    // 若新交换链正在等待首帧 Present，则跳过此处 Commit，交由 endFrame 在 Present 后原子提交
-    if (!dcompCommitPending_) dcomp->Commit();
+    commitCompositionUnderlay();
     if (outDevice) *outDevice = dcomp;
     return slot;
 }
 
 void SurfaceD2D::releaseCompositionUnderlay(void* slotVisual) {
-    IDCompositionDevice* dcomp = renderer_.dcompDevice();
     if (slotVisual) {
         auto* slot = static_cast<IDCompositionVisual*>(slotVisual);
         if (underlayRootVisual_) underlayRootVisual_->RemoveVisual(slot);
         slot->Release();
     }
     if (underlayRefCount_ > 0) --underlayRefCount_;
-    if (underlayRefCount_ == 0) {
-        if (underlayRootVisual_) underlayRootVisual_->RemoveAllVisuals();
-        underlayRootVisual_.Reset();
-        ComPtr<IDCompositionTarget> reuseNormalTarget = std::move(underlayTarget_);
-        if (topmostPremultiplied_) {
-            topmostPremultiplied_ = false;
-            if (canvas_) setCanvasCompositionPunchD2D(canvas_, false);
-            if (swapChain_ && hwnd_) {
-                releaseTarget();
-                // 拆除 topmost=TRUE 目标并复用底层 topmost=FALSE 目标，延后至下帧 Present 后原子提交以消除关闭闪屏
-                if (dcompVisual_) dcompVisual_->SetContent(nullptr);
-                if (dcompTarget_) dcompTarget_->SetRoot(nullptr);
-                dcompVisual_.Reset();
-                dcompTarget_.Reset();
-                dcompBound_ = false;
-                dcompCommitPending_ = false;
-                swapChain_.Reset();
-                if (createSwapChain(hwnd_, width_ > 0 ? width_ : 1u, height_ > 0 ? height_ : 1u,
-                                    reuseNormalTarget.Get())) {
-                    createTargetBitmap();
-                }
-            } else if (reuseNormalTarget) {
-                reuseNormalTarget->SetRoot(nullptr);
-            }
-        } else if (reuseNormalTarget) {
-            reuseNormalTarget->SetRoot(nullptr);
-        }
-    }
-    if (dcomp && !dcompCommitPending_) dcomp->Commit();
+    commitCompositionUnderlay();
 }
 
 void SurfaceD2D::commitCompositionUnderlay() {
@@ -1126,7 +1046,7 @@ void SurfaceD2D::setGrayscaleText(bool grayscale) {
         setCanvasGrayscaleTextD2D(canvas_, grayscale_);
     } else if (rt_) {
         canvas_ = createCanvasD2D(rt_.Get(), dpi_, grayscale_);
-        if (canvas_ && topmostPremultiplied_) setCanvasCompositionPunchD2D(canvas_, true);
+        if (canvas_ && dcompBound_) setCanvasCompositionPunchD2D(canvas_, true);
     }
 }
 
