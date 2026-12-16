@@ -6,7 +6,7 @@
 
 **轻量、高性能的声明式跨平台 C++20 原生 UI 框架**
 
-Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核 ｜ 124 个内置组件与 12 大零依赖原生引擎
+Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核 ｜ 127 个内置组件与 14 大零依赖原生引擎
 
 **中文** | [English](README.en.md)
 
@@ -15,7 +15,7 @@ Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20x64%2Fx86%20%7C%20Linux%20x64%2FARM64%2FARMv7-2EA44F)](#构建与交叉编译)
 [![Renderers](https://img.shields.io/badge/Backends-Direct2D%20%7C%20Vulkan%20%7C%20Cairo-4A6682)](#架构概览)
 [![CMake](https://img.shields.io/badge/CMake-3.25%2B-064F8C?logo=cmake&logoColor=white)](CMakePresets.json)
-[![Components](https://img.shields.io/badge/Showcase-124%20Components%20%7C%20706%20Icons-5A67D8)](#组件生态与按需裁剪)
+[![Components](https://img.shields.io/badge/Showcase-127%20Components%20%7C%20708%20Icons-5A67D8)](#组件生态与按需裁剪)
 
 [核心特性](#核心特性) · [界面预览](#界面预览) · [性能基准](#性能基准) · [快速上手](#快速上手) · [组件与模块](#组件生态与按需裁剪) · [架构概览](#架构概览) · [构建与交叉编译](#构建与交叉编译) · [SDK 集成](#sdk-集成) · [设计文档](#设计文档)
 
@@ -31,12 +31,12 @@ Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核
 
 ## 核心特性
 
-- **Compose 式声明式 C++20 内核**：基于线程局部 `Composer`、稳定槽表（SlotTable）与 `UseState` / `UseMemo` / `MemoScope`，仅对脏作用域增量重组；保留节点精简至 **416 字节**，支持多脏区局部重绘与零重组动效（FLIP / Pose），**静止态 0% CPU、0 帧唤醒**。
+- **Compose 式声明式 C++20 内核**：基于线程局部 `Composer`、稳定槽表（SlotTable）与 `UseState` / `UseMemo` / `MemoScope`，仅对脏作用域增量重组；保留节点精简至 **416 字节**，支持多脏区局部重绘、零重组动效（FLIP / Pose）、临界阻尼平滑滚轮与跨透明层毛玻璃预捕获，**静止态 0% CPU、0 帧唤醒**。
 - **三图形后端与跨平台架构**：通过四个纯抽象接缝彻底隔离平台与渲染实现（核心层零平台头文件、零 `#ifdef`）：
   - **Windows（x64 / x86）**：Direct2D + DirectWrite + WIC + DirectComposition（支持硬件加速与 WIC 软件回退）+ Win32 / IMM32 / UIA 无障碍。
   - **Linux（x64 / ARM64 / ARMv7）**：Cairo + Pango + HarfBuzz + X11/MIT-SHM + Fcitx5/IBus/XIM 三级输入法 + SNI/XEmbed 系统托盘 + AT-SPI 无障碍。
   - **自研 Vulkan 后端**：零外部 Vulkan SDK 依赖，运行期按 `--backend vulkan` 动态加载驱动，内置双区 Glyph Atlas 与单 Pass 合批渲染。
-- **12 大零外部依赖原生重型引擎**：无需嵌入 Electron/Chromium，开箱即用原生 C++20 实现的 **CodeEditor**（对标 CodeMirror 6，19 种语言）、**Markdown**（GFM + 流式增量）、**KaTeX 数学公式**（内嵌 20 套 TTF）、**Mermaid 图表**（12 类图种）、**18 类交互图表**（对齐 ECharts）、**NodeGraph 节点图**、**VT500 终端 + PTY**、**多语言代码格式化器**、**DockSpace 分栏停靠**、**虚拟电子表格**、**PDF 阅读器** 与 **原生 WebView 宿主**，全部支持 CMake 选项零开销按需裁剪。
+- **14 大零外部依赖原生重型引擎**：无需嵌入 Electron/Chromium，开箱即用原生 C++20 实现的 **CodeEditor**（对标 CodeMirror 6，19 种语言）、**Markdown**（GFM + 流式增量）、**KaTeX 数学公式**（内嵌 20 套 TTF）、**Mermaid 图表**（12 类图种）、**18 类交互图表**（对齐 ECharts）、**NodeGraph 节点图**、**VT500 终端 + PTY**、**多语言代码格式化器**、**DockSpace 分栏停靠**、**原生 Office 三件套（`.xlsx` 电子表格 / `.docx` 文档 / `.pptx` 幻灯片）**、**PDF 阅读器** 与 **原生 WebView 宿主**（支持 DirectComposition 无 Airspace 合成、GPU 虚拟视口仿真与新标签/弹窗原生接管），全部支持 CMake 选项零开销按需裁剪。
 - **四级主题定制与毫秒级换肤**：内置 **145 个语义设计 Token**，支持运行期动态注册扩展 Token、`@token` 级联引用、JSON 热重载与亮/暗主题 **0.016 ms** 瞬切；提供 `L1 Token 数据 → L2 Props 参数 → L3 Template 模板替换 → L4 组合扩展` 四级定制体系。
 - **完整桌面应用与 AI Agent 能力**：支持自绘无边框窗体（保留系统阴影/吸附/缩放）、多窗口共享图形设备、系统级越界浮层（`openFlyout`）、单实例互斥锁、跨线程安全投递（`App::post` / `WindowPostToken`）、内嵌 DevTools Inspector 与本机命名管道自动化协议（`el_auto`，Release 默认零字节剔除）。
 
@@ -52,7 +52,7 @@ Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/studio-overview.png" alt="124 个组件全景总览" />
-      <br /><sub><b>124 个组件全景索引</b> · 基础 / 表单 / 数据 / 文档 / 图表 / 导航 / 反馈 / AI Agent</sub>
+      <br /><sub><b>127 个组件全景索引</b> · 基础 / 表单 / 数据 / 文档与 Office / 图表 / 导航 / 反馈 / AI Agent</sub>
     </td>
   </tr>
   <tr>
@@ -146,7 +146,7 @@ Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核
 
 ## 组件生态与按需裁剪
 
-框架源码规模约 **494 个核心文件 / 18.9 万行 C++20**，提供 **70+ 组件头模块**、**124 个演示台展示项**、**706 枚内置矢量图标**（204 枚线性 + 502 枚双色动态图标）与 **18 类原生图表**：
+框架源码规模约 **559 个核心文件 / 24.1 万行 C++20**，提供 **75 个组件头模块**、**127 个演示台展示项**、**708 枚内置矢量图标**（206 枚线性 + 502 枚双色动态图标）与 **18 类原生图表**：
 
 | 领域 | 代表组件与能力 |
 | --- | --- |
@@ -154,7 +154,7 @@ Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核
 | **表单与选择器** | `Input` / `TextArea` / `InputNumber` / `InputTag` / `InputOtp` / `Select` / `TreeSelect` / `Cascader` / `Autocomplete` / `Checkbox` / `Radio` / `Switch` / `Slider` / `Rate` / `Mention` / `DatePicker` / `TimePicker` / `ColorPicker` / `Transfer` / `Upload` / `Form` / `ShortcutRecorder` |
 | **数据展示与可视化** | `Table`（万行虚拟化、行内编辑、合并单元格）/ `VirtualList`（变高 Fenwick Tree）/ `Tree` / `Pagination` / `Descriptions` / `Statistic` / `Timeline` / `Calendar` / `Carousel` / `Collapse` / `Tag` / `Badge` / `Progress` / `Avatar` / **18 类原生图表**（折线、柱状、饼图、散点、雷达、仪表盘、折柱混合、热力、漏斗、蜡烛、盒须、矩形树图、桑基、旭日、关系、树图、平行坐标、主题河流） |
 | **导航与反馈** | `Tabs` / `Menu` / `MenuBar` / `Toolbar` / `Breadcrumb` / `Steps` / `Dropdown` / `ContextMenu` / `CommandPalette` / `StatusBar` / `Anchor` / `Tour` / `Dialog` / `Drawer` / `Popover` / `Tooltip` / `Popconfirm` / `Message` / `Notification` / `Skeleton` / `Loading` / `Watermark` / `FileDialog` |
-| **IDE / 文档 / AI Agent** | `CodeEditor` / `CodeDiff` / `CodeMerge` / `Markdown` / `Formula`（KaTeX）/ `Mermaid` / `Terminal` / `NodeGraph` / `ViewportCanvas` / `DockSpace` / `WorkspaceDock` / `Spreadsheet` / `PdfViewer` / `WebView` / `RichComposer` |
+| **IDE / 文档 / AI Agent** | `CodeEditor` / `CodeDiff` / `CodeMerge` / `Markdown` / `Formula`（KaTeX）/ `Mermaid` / `Terminal` / `NodeGraph` / `ViewportCanvas` / `DockSpace` / `WorkspaceDock` / `SpreadsheetView`（`.xlsx`/CSV）/ `DocumentView`（`.docx`）/ `SlideDeckView`（`.pptx`）/ `PdfViewer` / `NativeWebView` / `RichComposer` |
 
 ### CMake 可选模块按需裁剪
 
@@ -171,9 +171,11 @@ Direct2D · Vulkan · Cairo/Pango 三图形后端 ｜ Compose 式声明式内核
 | `EL_ENABLE_FORMAT` | `ON` | `el_format` | 多语言代码格式化引擎（JSON/XML/SQL/CSS/HTML/Vue/JS/TS/Java） |
 | `EL_ENABLE_TERMINAL` | `ON` | `el_terminal` | VT500/SGR 终端引擎 + 跨平台 PTY |
 | `EL_ENABLE_DOCK` | `ON` | `el_dock` | 递归分栏与浮窗停靠布局引擎 |
-| `EL_ENABLE_SPREADSHEET` | `ON` | `el_spreadsheet` | 虚拟二维电子表格与 CSV/TSV 引擎 |
+| `EL_ENABLE_SPREADSHEET` | `ON` | `el_spreadsheet` | 虚拟二维电子表格与原生 OOXML `.xlsx` / CSV / TSV 引擎 |
+| `EL_ENABLE_DOCX` | `ON` | `el_docx` | 原生 Word（`.docx`）文档解析、OMML 公式转写与 `DocumentView` |
+| `EL_ENABLE_PPTX` | `ON` | `el_pptx` | 原生 PowerPoint（`.pptx`）解析、矢量版面与 `SlideDeckView` |
 | `EL_ENABLE_PDF` | `ON` | `el_pdf` | PDF 阅读引擎（动态加载 PDFium + Windows.Data.Pdf + 矢量回退） |
-| `EL_ENABLE_WEBVIEW` | `ON` | `el_webview` | WebView2 / WebKitGTK 原生宿主 + Airspace 自动避让 |
+| `EL_ENABLE_WEBVIEW` | `ON` | `el_webview` | WebView2 / WebKitGTK 宿主（DComp 无 Airspace 合成、GPU 虚拟视口仿真与新窗口原生接管） |
 | `EL_ENABLE_SYS` | `ON` | `el_sys` | 异步目录监控 / 子进程管道 / 本机 IPC / 线程池 |
 | `EL_ENABLE_INSPECTOR` | `OFF` | `el_devtools` | 内嵌 DevTools Inspector（`F12` 唤出，Release 零字节剔除） |
 | `EL_ENABLE_AUTOMATION` | `OFF` | `el_automation` | 本机 LocalPipe 自动化服务端 + `el_auto` CLI（Release 零字节剔除） |
@@ -265,8 +267,8 @@ RunApp(window, [] {
 
 ```mermaid
 flowchart TD
-    App["上层应用 / elcpp Studio"] --> Widgets["组件层 (src/widgets · 70+ 模块)"]
-    App --> Engines["纯 C++20 内置引擎<br/>el_editor · el_markdown · el_math · el_mermaid<br/>el_graph · el_terminal · el_format · el_dock · el_spreadsheet · el_pdf"]
+    App["上层应用 / elcpp Studio"] --> Widgets["组件层 (src/widgets · 75 个模块)"]
+    App --> Engines["纯 C++20 内置引擎<br/>el_editor · el_markdown · el_math · el_mermaid · el_graph<br/>el_terminal · el_format · el_dock · el_spreadsheet · el_docx · el_pptx · el_pdf"]
     Widgets --> Core["运行时内核 (src/core + src/support)<br/>Composer · SlotTable · State · Layout · Input · Focus · Animation · Theme"]
     Engines --> Core
     Core --> GfxIf["图形接口接缝 (include/el/gfx)<br/>Canvas · TextShaper · Renderer · Path"]
@@ -281,13 +283,13 @@ flowchart TD
 ### 目录结构
 
 ```text
-include/el/            公开头文件（按域组织：core / gfx / plat / widgets / 12 大引擎接口）
+include/el/            公开头文件（按域组织：core / gfx / plat / widgets / 14 大引擎接口）
 src/core/              运行时内核、布局、输入、主题、动画、帧流水线（零平台头与 #ifdef）
 src/support/           JSON 解析、UTF-8/16/32 编解码、文件系统与轻量 OS 原语
-src/gfx/               图形共享层（9-slice 柔化阴影、SVG、GIF、706 枚矢量图标）与三图形后端（d2d / cairo / vulkan）
+src/gfx/               图形共享层（9-slice 柔化阴影、SVG、GIF、708 枚矢量图标）与三图形后端（d2d / cairo / vulkan）
 src/plat/              平台实现层（win / linux）
 src/widgets/           UI 组件实现
-src/{math,mermaid,markdown,graph,terminal,editor,format,dock,spreadsheet,pdf,sys,devtools}/
+src/{math,mermaid,markdown,graph,terminal,editor,format,dock,ooxml,spreadsheet,docx,pptx,pdf,sys,devtools}/
                        可独立裁剪的纯 C++20 引擎库
 src/app/               App / RunApp 装配与跨平台主题热重载
 demos/demo/            统一演示台 elcpp Studio（组件规范 / 万行工作台 / L01–L17 布局基准）

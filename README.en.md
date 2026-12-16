@@ -6,7 +6,7 @@
 
 **A lightweight, high-performance declarative cross-platform C++20 native UI framework**
 
-Direct2D · Vulkan · Cairo/Pango Renderers ｜ Compose-style Declarative Core ｜ 124 Built-in Components & 12 Zero-Dependency Native Engines
+Direct2D · Vulkan · Cairo/Pango Renderers ｜ Compose-style Declarative Core ｜ 127 Built-in Components & 14 Zero-Dependency Native Engines
 
 [中文](README.md) | **English**
 
@@ -15,7 +15,7 @@ Direct2D · Vulkan · Cairo/Pango Renderers ｜ Compose-style Declarative Core �
 [![Platforms](https://img.shields.io/badge/Platforms-Windows%20x64%2Fx86%20%7C%20Linux%20x64%2FARM64%2FARMv7-2EA44F)](#building--cross-compiling)
 [![Renderers](https://img.shields.io/badge/Backends-Direct2D%20%7C%20Vulkan%20%7C%20Cairo-4A6682)](#architecture)
 [![CMake](https://img.shields.io/badge/CMake-3.25%2B-064F8C?logo=cmake&logoColor=white)](CMakePresets.json)
-[![Components](https://img.shields.io/badge/Showcase-124%20Components%20%7C%20706%20Icons-5A67D8)](#components--modular-trimming)
+[![Components](https://img.shields.io/badge/Showcase-127%20Components%20%7C%20708%20Icons-5A67D8)](#components--modular-trimming)
 
 [Highlights](#highlights) · [Screenshots](#screenshots) · [Benchmarks](#benchmarks) · [Quick Start](#quick-start) · [Components & Modules](#components--modular-trimming) · [Architecture](#architecture) · [Building](#building--cross-compiling) · [SDK Integration](#sdk-integration) · [Docs](#documentation)
 
@@ -31,12 +31,12 @@ Direct2D · Vulkan · Cairo/Pango Renderers ｜ Compose-style Declarative Core �
 
 ## Highlights
 
-- **Compose-Style Declarative C++20 Core**: Built around a thread-local `Composer`, stable `SlotTable`, `UseState` / `UseMemo` / `MemoScope`, and dirty-scope incremental recomposition. Retained nodes are compact (**416 bytes**), supporting multi-dirty-rect partial repaint and zero-recompose animations (FLIP / Pose), achieving **0% CPU usage and 0 frames rendered when idle**.
+- **Compose-Style Declarative C++20 Core**: Built around a thread-local `Composer`, stable `SlotTable`, `UseState` / `UseMemo` / `MemoScope`, and dirty-scope incremental recomposition. Retained nodes are compact (**416 bytes**), supporting multi-dirty-rect partial repaint, zero-recompose animations (FLIP / Pose), critically damped smooth scrolling, and cross-layer frosted backdrop blur, achieving **0% CPU usage and 0 frames rendered when idle**.
 - **Three Rendering Backends & Clean Cross-Platform Seams**: Four pure abstract seams keep the core runtime completely free of platform headers and `#ifdef` blocks:
   - **Windows (x64 / x86)**: Direct2D + DirectWrite + WIC + DirectComposition (hardware accelerated with automatic WIC software fallback) + Win32 / IMM32 / UIA accessibility.
   - **Linux (x64 / ARM64 / ARMv7)**: Cairo + Pango + HarfBuzz + X11/MIT-SHM + Fcitx5/IBus/XIM three-tier IME + SNI/XEmbed system tray + AT-SPI2 accessibility.
   - **Custom Vulkan Backend**: Zero external Vulkan SDK dependency; dynamically loads the driver at runtime (`--backend vulkan`) with a dual-zone Glyph Atlas and single-pass batched rendering.
-- **12 Zero-Dependency Native C++20 Engines**: Ship rich desktop, IDE, and AI Agent interfaces without Electron or Chromium — including **CodeEditor** (CodeMirror 6 architecture, 19 languages), **Markdown** (GFM + streaming incremental render), **KaTeX Math** (20 embedded TTF fonts), **Mermaid Diagrams** (12 diagram types), **18 Interactive Charts** (ECharts-aligned), **NodeGraph**, **VT500 Terminal + PTY**, **Multi-Language Formatter**, **DockSpace**, **Virtual Spreadsheet**, **PDF Viewer**, and **Native WebView Host**. Every engine can be individually stripped at compile time via CMake options.
+- **14 Zero-Dependency Native C++20 Engines**: Ship rich desktop, IDE, Office, and AI Agent interfaces without Electron or Chromium — including **CodeEditor** (CodeMirror 6 architecture, 19 languages), **Markdown** (GFM + streaming incremental render), **KaTeX Math** (20 embedded TTF fonts), **Mermaid Diagrams** (12 diagram types), **18 Interactive Charts** (ECharts-aligned), **NodeGraph**, **VT500 Terminal + PTY**, **Multi-Language Formatter**, **DockSpace**, **Native Office Suite (`.xlsx` Spreadsheet / `.docx` Word / `.pptx` PowerPoint)**, **PDF Viewer**, and **Native WebView Host** (DirectComposition airspace-free compositing, GPU virtual viewport stage emulation, and native new-window deferral takeover). Every engine can be individually stripped at compile time via CMake options.
 - **Four-Tier Theming & Sub-Millisecond Theme Switching**: **145 built-in semantic design tokens**, runtime dynamic token registration, `@token` cascading references, JSON hot-reload, and **0.016 ms** dark/light mode switching across four customization tiers (`L1 Tokens → L2 Props → L3 Paint Templates → L4 Composition`).
 - **Production Desktop & AI Agent Primitives**: Borderless custom-chrome windows (preserving native shadow, Aero snap, and resize borders), multi-window shared GPU devices, screen-escaping flyouts (`openFlyout`), single-instance locking, thread-safe cross-thread posting (`App::post` / `WindowPostToken`), embedded DevTools Inspector, and local NamedPipe/UnixSocket automation (`el_auto`, zero-byte stripped in Release).
 
@@ -52,7 +52,7 @@ Direct2D · Vulkan · Cairo/Pango Renderers ｜ Compose-style Declarative Core �
     </td>
     <td align="center" width="50%">
       <img src="docs/screenshots/studio-overview.png" alt="124 Components Overview" />
-      <br /><sub><b>124-Component Catalog</b> · Basic / Form / Data / Document / Charts / Navigation / Feedback / AI Agent</sub>
+      <br /><sub><b>127-Component Catalog</b> · Basic / Form / Data / Docs & Office / Charts / Navigation / Feedback / AI Agent</sub>
     </td>
   </tr>
   <tr>
@@ -146,7 +146,7 @@ All numbers below are measured on **Windows x64 Release (MSVC + LTCG)** using th
 
 ## Components & Modular Trimming
 
-The framework spans **494 core source/header files (~189K LOC of C++20)**, delivering **70+ widget modules**, **124 interactive showcase pages**, **706 built-in vector icons** (204 outline + 502 animated duotone icons), and **18 native chart types**:
+The framework spans **559 core source/header files (~241K LOC of C++20)**, delivering **75 widget modules**, **127 interactive showcase pages**, **708 built-in vector icons** (206 outline + 502 animated duotone icons), and **18 native chart types**:
 
 | Domain | Representative Widgets & Capabilities |
 | --- | --- |
@@ -154,7 +154,7 @@ The framework spans **494 core source/header files (~189K LOC of C++20)**, deliv
 | **Form & Pickers** | `Input`, `TextArea`, `InputNumber`, `InputTag`, `InputOtp`, `Select`, `TreeSelect`, `Cascader`, `Autocomplete`, `Checkbox`, `Radio`, `Switch`, `Slider`, `Rate`, `Mention`, `DatePicker`, `TimePicker`, `ColorPicker`, `Transfer`, `Upload`, `Form`, `ShortcutRecorder` |
 | **Data & Visualization** | `Table` (10k+ virtualization, inline editing, merged cells), `VirtualList` (Fenwick Tree), `Tree`, `Pagination`, `Descriptions`, `Statistic`, `Timeline`, `Calendar`, `Carousel`, `Collapse`, `Tag`, `Badge`, `Progress`, `Avatar`, **18 Native Charts** (Line, Bar, Pie, Scatter, Radar, Gauge, Combo, Heatmap, Funnel, Candlestick, Boxplot, Treemap, Sankey, Sunburst, Graph, Tree, Parallel, ThemeRiver) |
 | **Navigation & Feedback** | `Tabs`, `Menu`, `MenuBar`, `Toolbar`, `Breadcrumb`, `Steps`, `Dropdown`, `ContextMenu`, `CommandPalette`, `StatusBar`, `Anchor`, `Tour`, `Dialog`, `Drawer`, `Popover`, `Tooltip`, `Popconfirm`, `Message`, `Notification`, `Skeleton`, `Loading`, `Watermark`, `FileDialog` |
-| **IDE / Docs / AI Agent** | `CodeEditor`, `CodeDiff`, `CodeMerge`, `Markdown`, `Formula` (KaTeX), `Mermaid`, `Terminal`, `NodeGraph`, `ViewportCanvas`, `DockSpace`, `WorkspaceDock`, `Spreadsheet`, `PdfViewer`, `WebView`, `RichComposer` |
+| **IDE / Docs / AI Agent** | `CodeEditor`, `CodeDiff`, `CodeMerge`, `Markdown`, `Formula` (KaTeX), `Mermaid`, `Terminal`, `NodeGraph`, `ViewportCanvas`, `DockSpace`, `WorkspaceDock`, `SpreadsheetView` (`.xlsx`/CSV), `DocumentView` (`.docx`), `SlideDeckView` (`.pptx`), `PdfViewer`, `NativeWebView`, `RichComposer` |
 
 ### CMake Feature Flags (Zero-Overhead Trimming)
 
@@ -171,9 +171,11 @@ Heavy engines are enabled by default and can be individually disabled at configu
 | `EL_ENABLE_FORMAT` | `ON` | `el_format` | Multi-language code formatter (JSON/XML/SQL/CSS/HTML/Vue/JS/TS/Java) |
 | `EL_ENABLE_TERMINAL` | `ON` | `el_terminal` | VT500/SGR terminal engine + cross-platform PTY |
 | `EL_ENABLE_DOCK` | `ON` | `el_dock` | Recursive split & floating docking layout engine |
-| `EL_ENABLE_SPREADSHEET` | `ON` | `el_spreadsheet` | Virtual 2D spreadsheet & CSV/TSV engine |
+| `EL_ENABLE_SPREADSHEET` | `ON` | `el_spreadsheet` | Virtual 2D spreadsheet & native OOXML `.xlsx` / CSV / TSV engine |
+| `EL_ENABLE_DOCX` | `ON` | `el_docx` | Native Word (`.docx`) parser, OMML math conversion & `DocumentView` |
+| `EL_ENABLE_PPTX` | `ON` | `el_pptx` | Native PowerPoint (`.pptx`) parser, vector layout & `SlideDeckView` |
 | `EL_ENABLE_PDF` | `ON` | `el_pdf` | PDF reader (dynamic PDFium + `Windows.Data.Pdf` + vector fallback) |
-| `EL_ENABLE_WEBVIEW` | `ON` | `el_webview` | WebView2 / WebKitGTK native host with Airspace avoidance |
+| `EL_ENABLE_WEBVIEW` | `ON` | `el_webview` | WebView2 / WebKitGTK host (DComp airspace-free compositing, GPU virtual viewport & native new-window takeover) |
 | `EL_ENABLE_SYS` | `ON` | `el_sys` | Async file watcher, subprocess pipes, local IPC & thread pool |
 | `EL_ENABLE_INSPECTOR` | `OFF` | `el_devtools` | Embedded DevTools Inspector (`F12`, zero-byte stripped in Release) |
 | `EL_ENABLE_AUTOMATION` | `OFF` | `el_automation` | LocalPipe automation server + `el_auto` CLI (zero-byte stripped in Release) |
@@ -265,8 +267,8 @@ RunApp(window, [] {
 
 ```mermaid
 flowchart TD
-    App["Application / elcpp Studio"] --> Widgets["Widgets (src/widgets · 70+ modules)"]
-    App --> Engines["Pure C++20 Built-in Engines<br/>el_editor · el_markdown · el_math · el_mermaid<br/>el_graph · el_terminal · el_format · el_dock · el_spreadsheet · el_pdf"]
+    App["Application / elcpp Studio"] --> Widgets["Widgets (src/widgets · 75 modules)"]
+    App --> Engines["Pure C++20 Built-in Engines<br/>el_editor · el_markdown · el_math · el_mermaid · el_graph<br/>el_terminal · el_format · el_dock · el_spreadsheet · el_docx · el_pptx · el_pdf"]
     Widgets --> Core["Runtime Core (src/core + src/support)<br/>Composer · SlotTable · State · Layout · Input · Focus · Animation · Theme"]
     Engines --> Core
     Core --> GfxIf["Graphics Seam (include/el/gfx)<br/>Canvas · TextShaper · Renderer · Path"]
@@ -281,13 +283,13 @@ flowchart TD
 ### Repository Layout
 
 ```text
-include/el/            Public headers (core / gfx / plat / widgets / 12 engine APIs)
+include/el/            Public headers (core / gfx / plat / widgets / 14 engine APIs)
 src/core/              Runtime core, layout, input, theming, animation, frame pipeline (zero platform headers)
 src/support/           JSON parser, UTF-8/16/32 codec, filesystem & lightweight OS primitives
-src/gfx/               Shared gfx algorithms (9-slice shadow, SVG, GIF, 706 icons) & backends (d2d / cairo / vulkan)
+src/gfx/               Shared gfx algorithms (9-slice shadow, SVG, GIF, 708 icons) & backends (d2d / cairo / vulkan)
 src/plat/              Platform backends (win / linux)
 src/widgets/           UI widget implementations
-src/{math,mermaid,markdown,graph,terminal,editor,format,dock,spreadsheet,pdf,sys,devtools}/
+src/{math,mermaid,markdown,graph,terminal,editor,format,dock,ooxml,spreadsheet,docx,pptx,pdf,sys,devtools}/
                        Independently trimmable pure C++20 engines & optional devtools
 src/app/               App / RunApp wiring & cross-platform theme hot-reload
 cmake/                 SDK packaging configs, static archive merger & Linux cross toolchains
