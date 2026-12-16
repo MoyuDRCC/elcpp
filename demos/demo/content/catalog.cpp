@@ -13,7 +13,9 @@ std::vector<DocSection> build() {
     RegisterForm(&all);
     RegisterData(&all);
     RegisterMarkdown(&all);
+#if !defined(EL_NO_MATH)
     RegisterMath(&all);
+#endif
     RegisterCodeEditor(&all);
     RegisterCharts(&all);
     RegisterMermaid(&all);
@@ -26,7 +28,15 @@ std::vector<DocSection> build() {
     RegisterExtensions(&all);
     RegisterAgentKit(&all);
     RegisterAiAgent(&all);
+#if !defined(EL_NO_SPREADSHEET)
     RegisterSpreadsheet(&all);
+#endif
+#if !defined(EL_NO_DOCX)
+    RegisterDocx(&all);
+#endif
+#if !defined(EL_NO_PPTX)
+    RegisterPptx(&all);
+#endif
     RegisterIde(&all);
     RegisterIdeExt(&all);
     // 新增组件按分组追加；分组标题由 showcase 按 group 变化绘制

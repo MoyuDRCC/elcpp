@@ -109,6 +109,10 @@ public:
     // ---- 内存位图（EX-2） ----
 
     ImageHandle create(const void* data, std::size_t size) override {
+        return create(data, size, ImageRequest{});
+    }
+
+    ImageHandle create(const void* data, std::size_t size, ImageRequest req) override {
         if (data == nullptr || size == 0 || device_ == nullptr) return {};
         if (!ensureFactory()) return {};
         ComPtr<IWICStream> stream;
@@ -130,16 +134,35 @@ public:
             hr = converter->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr,
                                        0.f, WICBitmapPaletteTypeCustom);
         }
-        UINT w = 0;
-        UINT h = 0;
-        if (SUCCEEDED(hr)) hr = converter->GetSize(&w, &h);
-        if (SUCCEEDED(hr) && w > 0 && h > 0) {
-            // DPI 固定 96：位图像素与 DIP 1:1（11 §7）
-            const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
-                D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.f, 96.f);
-            ComPtr<ID2D1Bitmap> bitmap;
-            if (SUCCEEDED(device_->CreateBitmapFromWicBitmap(converter.Get(), &props, &bitmap))) {
-                return addHandle(bitmap, static_cast<float>(w), static_cast<float>(h));
+        UINT origW = 0;
+        UINT origH = 0;
+        if (SUCCEEDED(hr)) hr = converter->GetSize(&origW, &origH);
+        if (SUCCEEDED(hr) && origW > 0 && origH > 0) {
+            // 统一施加最大边长封顶与请求降采样上限，避免超大内嵌图击穿预算或纹理上限
+            float k = std::min(1.f, std::min(kMaxDecodeSide / static_cast<float>(origW),
+                                             kMaxDecodeSide / static_cast<float>(origH)));
+            if (req.maxWidth > 0.f) k = std::min(k, req.maxWidth / static_cast<float>(origW));
+            if (req.maxHeight > 0.f) k = std::min(k, req.maxHeight / static_cast<float>(origH));
+            const UINT dstW = std::max<UINT>(1u, static_cast<UINT>(std::floor(static_cast<float>(origW) * k)));
+            const UINT dstH = std::max<UINT>(1u, static_cast<UINT>(std::floor(static_cast<float>(origH) * k)));
+
+            ComPtr<IWICBitmapScaler> scaler;
+            IWICBitmapSource* source = converter.Get();
+            if (dstW < origW || dstH < origH) {
+                hr = factory_->CreateBitmapScaler(&scaler);
+                if (SUCCEEDED(hr)) {
+                    hr = scaler->Initialize(converter.Get(), dstW, dstH, WICBitmapInterpolationModeFant);
+                }
+                if (SUCCEEDED(hr)) source = scaler.Get();
+            }
+            if (SUCCEEDED(hr) && source != nullptr) {
+                // DPI 固定 96：位图像素与 DIP 1:1（11 §7）
+                const D2D1_BITMAP_PROPERTIES props = D2D1::BitmapProperties(
+                    D2D1::PixelFormat(DXGI_FORMAT_B8G8R8A8_UNORM, D2D1_ALPHA_MODE_PREMULTIPLIED), 96.f, 96.f);
+                ComPtr<ID2D1Bitmap> bitmap;
+                if (SUCCEEDED(device_->CreateBitmapFromWicBitmap(source, &props, &bitmap))) {
+                    return addHandle(bitmap, static_cast<float>(dstW), static_cast<float>(dstH));
+                }
             }
         }
         el::logMessage(el::LogLevel::Warn, "gfx  ", "memory image decode failed | code=6003 bytes=%zu",

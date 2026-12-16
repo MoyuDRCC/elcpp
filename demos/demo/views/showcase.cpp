@@ -168,6 +168,8 @@ const wchar_t* sectionIcon(const char* id) {
         { "shortcut-recorder", L"key" },
         { "pdf-viewer", L"file-text" },
         { "spreadsheet", L"table" },
+        { "docx-viewer", L"file-word" },
+        { "pptx-viewer", L"presentation" },
         { "svg-image", L"file-image" },
         { "webview", L"app-window" },
     };

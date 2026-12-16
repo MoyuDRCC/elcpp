@@ -1,10 +1,11 @@
-// 轻量零拷贝 XML 拉模式游标实现。
+// 共享轻量零拷贝 XML 拉模式游标实现。
 #include "xml_cursor.h"
 
+#include <charconv>
 #include <cctype>
 #include <cstdlib>
 
-namespace el::spreadsheet::detail {
+namespace el::ooxml {
 namespace {
 
 bool isXmlSpace(char c) noexcept {
@@ -19,6 +20,8 @@ int hexVal(char c) noexcept {
 }
 
 void appendUtf8Codepoint(std::string& dst, uint32_t cp) {
+    // 过滤孤立 UTF-16 代理对码点（U+D800..U+DFFF），避免产出非法 UTF-8 字节序列
+    if (cp >= 0xD800u && cp <= 0xDFFFu) return;
     if (cp <= 0x7Fu) {
         dst.push_back(static_cast<char>(cp));
     } else if (cp <= 0x7FFu) {
@@ -36,7 +39,6 @@ void appendUtf8Codepoint(std::string& dst, uint32_t cp) {
     }
 }
 
-// 查找标签闭合 '>'（跳过单/双引号包裹的属性值，防止属性值内出现 '>' 误判）
 size_t findTagEnd(std::string_view xml, size_t from) noexcept {
     char quote = 0;
     for (size_t i = from; i < xml.size(); ++i) {
@@ -173,6 +175,82 @@ std::string getXmlAttr(std::string_view rawAttrs, std::string_view localName) {
     return val;
 }
 
+std::string getXmlRelIdAttr(std::string_view rawAttrs, std::string_view localName) {
+    size_t i = 0;
+    const size_t n = rawAttrs.size();
+    std::string fallback;
+    while (i < n) {
+        while (i < n && isXmlSpace(rawAttrs[i])) ++i;
+        if (i >= n) break;
+        const size_t nameStart = i;
+        while (i < n && !isXmlSpace(rawAttrs[i]) && rawAttrs[i] != '=') ++i;
+        const std::string_view qname = rawAttrs.substr(nameStart, i - nameStart);
+        while (i < n && isXmlSpace(rawAttrs[i])) ++i;
+        if (i >= n || rawAttrs[i] != '=') { ++i; continue; }
+        ++i;
+        while (i < n && isXmlSpace(rawAttrs[i])) ++i;
+        if (i >= n || (rawAttrs[i] != '"' && rawAttrs[i] != '\'')) break;
+        const char quote = rawAttrs[i++];
+        const size_t valStart = i;
+        const size_t valEnd = rawAttrs.find(quote, valStart);
+        if (valEnd == std::string_view::npos) break;
+        const std::string_view rawVal = rawAttrs.substr(valStart, valEnd - valStart);
+        if (stripXmlNamespace(qname) == localName) {
+            if (qname.find(':') != std::string_view::npos) return decodeXmlText(rawVal, false);
+            if (fallback.empty()) fallback = decodeXmlText(rawVal, false);
+        }
+        i = valEnd + 1;
+    }
+    return fallback;
+}
+
+std::optional<int64_t> tryGetXmlAttrInt(std::string_view rawAttrs, std::string_view localName) noexcept {
+    std::string_view s;
+    if (!readXmlAttrRaw(rawAttrs, localName, &s)) return std::nullopt;
+    while (!s.empty() && isXmlSpace(s.front())) s.remove_prefix(1);
+    while (!s.empty() && isXmlSpace(s.back())) s.remove_suffix(1);
+    if (s.empty()) return std::nullopt;
+    int64_t v = 0;
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    if (ec == std::errc{} && ptr == s.data() + s.size()) return v;
+    return std::nullopt;
+}
+
+int64_t getXmlAttrInt(std::string_view rawAttrs, std::string_view localName, int64_t fallback) noexcept {
+    return tryGetXmlAttrInt(rawAttrs, localName).value_or(fallback);
+}
+
+double getXmlAttrDouble(std::string_view rawAttrs, std::string_view localName, double fallback) noexcept {
+    std::string_view s;
+    if (!readXmlAttrRaw(rawAttrs, localName, &s)) return fallback;
+    while (!s.empty() && isXmlSpace(s.front())) s.remove_prefix(1);
+    while (!s.empty() && isXmlSpace(s.back())) s.remove_suffix(1);
+    if (s.empty()) return fallback;
+    double v = fallback;
+    const auto [ptr, ec] = std::from_chars(s.data(), s.data() + s.size(), v);
+    return (ec == std::errc{} && ptr == s.data() + s.size()) ? v : fallback;
+}
+
+bool getXmlAttrBool(std::string_view rawAttrs, std::string_view localName, bool defaultWhenMissing,
+                    bool defaultWhenEmpty) noexcept {
+    std::string_view s;
+    if (!readXmlAttrRaw(rawAttrs, localName, &s)) return defaultWhenMissing;
+    while (!s.empty() && isXmlSpace(s.front())) s.remove_prefix(1);
+    while (!s.empty() && isXmlSpace(s.back())) s.remove_suffix(1);
+    if (s.empty()) return defaultWhenEmpty;
+    if (s == "0") return false;
+    auto eqCi = [](std::string_view a, std::string_view b) noexcept {
+        if (a.size() != b.size()) return false;
+        for (size_t i = 0; i < a.size(); ++i) {
+            char ca = a[i];
+            if (ca >= 'A' && ca <= 'Z') ca = static_cast<char>(ca - 'A' + 'a');
+            if (ca != b[i]) return false;
+        }
+        return true;
+    };
+    return !eqCi(s, "false") && !eqCi(s, "off") && !eqCi(s, "none");
+}
+
 bool XmlCursor::next(XmlToken* out) {
     if (!out) return false;
     *out = XmlToken{};
@@ -186,14 +264,11 @@ bool XmlCursor::next(XmlToken* out) {
             pos_ = end;
             return true;
         }
-
-        // 处理注释 <!-- ... -->
         if (xml_.substr(pos_, 4) == "<!--") {
             const size_t end = xml_.find("-->", pos_ + 4);
             pos_ = (end == std::string_view::npos) ? xml_.size() : (end + 3);
             continue;
         }
-        // 处理 CDATA <![CDATA[ ... ]]>
         if (xml_.substr(pos_, 9) == "<![CDATA[") {
             const size_t end = xml_.find("]]>", pos_ + 9);
             const size_t textEnd = (end == std::string_view::npos) ? xml_.size() : end;
@@ -203,7 +278,6 @@ bool XmlCursor::next(XmlToken* out) {
             pos_ = (end == std::string_view::npos) ? xml_.size() : (end + 3);
             return true;
         }
-        // 处理指令 <? ... ?> 与声明 <! ... >
         if (pos_ + 1 < xml_.size() && (xml_[pos_ + 1] == '?' || xml_[pos_ + 1] == '!')) {
             const size_t end = xml_.find('>', pos_ + 2);
             pos_ = (end == std::string_view::npos) ? xml_.size() : (end + 1);
@@ -260,4 +334,4 @@ void XmlCursor::skipElement(std::string_view localTagName) {
     }
 }
 
-}  // namespace el::spreadsheet::detail
+}  // namespace el::ooxml

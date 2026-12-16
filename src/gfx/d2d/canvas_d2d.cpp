@@ -278,6 +278,7 @@ public:
 
     void pushClip(const Rect& r) override;
     void pushRoundRectClip(const Rect& r, const Corners& radii) override;
+    void pushPathClip(const Path& path, const Rect& bounds) override;
     void popClip() override;
     void pushOpacity(float opacity) override;
     void pushOpacity(float opacity, const Rect& bounds) override;
@@ -450,13 +451,19 @@ ID2D1Layer* CanvasD2D::acquireSwLayer() {
 }
 
 void CanvasD2D::pushRoundRectClip(const Rect& r, const Corners& radii) {
-    if (radii.tl <= 0.01f && radii.tr <= 0.01f && radii.br <= 0.01f && radii.bl <= 0.01f) {
+    const Mat3x2& curMat = transform_.back();
+    const bool axisAligned = (std::fabs(curMat.m12) < 1e-4f && std::fabs(curMat.m21) < 1e-4f);
+    const bool zeroRadii = (radii.tl <= 0.01f && radii.tr <= 0.01f && radii.br <= 0.01f && radii.bl <= 0.01f);
+    if (zeroRadii && axisAligned) {
         pushClip(r);
         return;
     }
     const D2D1_RECT_F rect = snapRect(r);
     ComPtr<ID2D1Geometry> mask;
-    if (uniformCorners(radii)) {
+    if (zeroRadii) {
+        ComPtr<ID2D1RectangleGeometry> rg;
+        if (SUCCEEDED(factory_->CreateRectangleGeometry(rect, &rg))) mask = rg;
+    } else if (uniformCorners(radii)) {
         const float limit = std::min(rect.right - rect.left, rect.bottom - rect.top) * 0.5f;
         const float rad = std::min(radii.tl, limit);
         ComPtr<ID2D1RoundedRectangleGeometry> rr;
@@ -484,6 +491,35 @@ void CanvasD2D::pushRoundRectClip(const Rect& r, const Corners& radii) {
     } else {
         // D2D 1.0 WIC 目标向 PushLayer 传 nullptr 会失败，层创建失败时退回矩形裁剪以保持状态栈配平
         pushClip(r);
+        return;
+    }
+    stateStack_.push_back(StateKind::RoundClip);
+    ++layerDepth_;
+}
+
+void CanvasD2D::pushPathClip(const Path& path, const Rect& bounds) {
+    if (path.empty()) {
+        pushClip(bounds);
+        return;
+    }
+    ID2D1PathGeometry* mask = geometry(path);
+    if (!mask) {
+        pushClip(bounds);
+        return;
+    }
+    const D2D1_RECT_F rect = snapRect(bounds);
+    if (dc11_) {
+        const D2D1_LAYER_PARAMETERS1 params = D2D1::LayerParameters1(
+            rect, mask, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.f, nullptr,
+            D2D1_LAYER_OPTIONS1_NONE);
+        dc11_->PushLayer(params, nullptr);
+    } else if (ID2D1Layer* layer = acquireSwLayer()) {
+        const D2D1_LAYER_PARAMETERS params = D2D1::LayerParameters(
+            rect, mask, D2D1_ANTIALIAS_MODE_PER_PRIMITIVE, D2D1::IdentityMatrix(), 1.f, nullptr,
+            D2D1_LAYER_OPTIONS_NONE);
+        dc_->PushLayer(params, layer);
+    } else {
+        pushClip(bounds);
         return;
     }
     stateStack_.push_back(StateKind::RoundClip);

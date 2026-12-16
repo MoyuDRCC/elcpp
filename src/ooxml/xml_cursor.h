@@ -1,11 +1,13 @@
-// 零拷贝轻量 XML 拉模式游标：支持注释/CDATA/命名空间剥离/实体与 OOXML _xHHHH_ 解码。
+// 共享零拷贝轻量 XML 拉模式游标：支持注释/CDATA/命名空间剥离/实体与 OOXML _xHHHH_ 代理对解码。
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 
-namespace el::spreadsheet::detail {
+namespace el::ooxml {
 
 enum class XmlEventKind : uint8_t {
     Eof = 0,
@@ -23,31 +25,27 @@ struct XmlToken {
     bool isCdata = false;        // CDATA 内容不做实体转义解码
 };
 
-// 剥离 XML 命名空间前缀（如 "r:id" -> "id"）
 std::string_view stripXmlNamespace(std::string_view qname) noexcept;
-
-// 解码 XML 标准实体（&amp;/&lt;/&gt;/&quot;/&apos;/&#DDD;/&#xHHH;）及 OOXML _xHHHH_ 转义
 std::string decodeXmlText(std::string_view raw, bool decodeOoxmlEscape = true);
-
-// 零分配读取属性原始切片（不解码实体，适用于数字/A1/类型等高频热路径属性）
 bool readXmlAttrRaw(std::string_view rawAttrs, std::string_view localName, std::string_view* outRaw) noexcept;
-
-// 从属性原文中按本地名提取属性值（已解码 XML 实体）
 bool readXmlAttr(std::string_view rawAttrs, std::string_view localName, std::string* outValue);
-
-// 便捷返回属性字符串（缺失返回空串）
 std::string getXmlAttr(std::string_view rawAttrs, std::string_view localName);
+// 读取带命名空间前缀的关系 ID 属性（如 r:id / r:embed / o:relid），避免与无前缀数值 id 冲突
+std::string getXmlRelIdAttr(std::string_view rawAttrs, std::string_view localName = "id");
+
+// 便捷解析属性整型/浮点/布尔值（单次扫描，零分配）
+std::optional<int64_t> tryGetXmlAttrInt(std::string_view rawAttrs, std::string_view localName) noexcept;
+int64_t getXmlAttrInt(std::string_view rawAttrs, std::string_view localName, int64_t fallback = 0) noexcept;
+double getXmlAttrDouble(std::string_view rawAttrs, std::string_view localName, double fallback = 0.0) noexcept;
+bool getXmlAttrBool(std::string_view rawAttrs, std::string_view localName, bool defaultWhenMissing = false,
+                    bool defaultWhenEmpty = true) noexcept;
 
 class XmlCursor {
 public:
     explicit XmlCursor(std::string_view xml) noexcept : xml_(xml) {}
 
     bool next(XmlToken* out);
-
-    // 读取当前 StartTag 内部的拼接文本直至匹配 EndTag（适用于 <t>/<v>/<f> 等简单叶子节点）
     std::string readElementText(std::string_view localTagName, bool decodeOoxmlEscape = true);
-
-    // 跳过当前 StartTag 的整棵子树直至匹配 EndTag
     void skipElement(std::string_view localTagName);
 
 private:
@@ -55,4 +53,4 @@ private:
     size_t pos_ = 0;
 };
 
-}  // namespace el::spreadsheet::detail
+}  // namespace el::ooxml

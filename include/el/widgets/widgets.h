@@ -86,6 +86,12 @@
 #if !defined(EL_NO_SPREADSHEET)
 #include "el/widgets/spreadsheet.h"
 #endif
+#if !defined(EL_NO_DOCX)
+#include "el/widgets/docx_viewer.h"
+#endif
+#if !defined(EL_NO_PPTX)
+#include "el/widgets/pptx_viewer.h"
+#endif
 #if !defined(EL_NO_PDF)
 #include "el/widgets/pdf_viewer.h"
 #endif

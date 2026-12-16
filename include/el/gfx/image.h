@@ -60,9 +60,14 @@ public:
     virtual ImageStoreStats stats() const { return { bytesInUse(), budget(), 0, 0 }; }
 
     // ---- 内存位图（EX-2）：相机预览、缩略图、预览大图 ----
-    // 从编码字节创建（PNG / JPEG / BMP，多帧格式取首帧），按原像素尺寸解码；
+    // 从编码字节创建（PNG / JPEG / BMP，多帧格式取首帧），按原像素尺寸解码（受后端最大边长封顶）；
     // 数据只在调用期间有效，store 不保留原始字节。失败返回无效句柄并记 6003。
     virtual ImageHandle create(const void* data, std::size_t size) = 0;
+    // 按请求尺寸上限降采样解码内存字节（用于文档/演示文稿内嵌大图防爆显存与预算）
+    virtual ImageHandle create(const void* data, std::size_t size, ImageRequest req) {
+        (void)req;
+        return create(data, size);
+    }
     // 从 RGBA8888 像素创建：stride 为每行字节数，<= 0 表示 width * 4；alpha 未预乘
     virtual ImageHandle createRgba(int width, int height, int stride, const void* pixels) = 0;
     // 取位图并登记本帧使用；句柄无效或已被预算回收时返回空句柄

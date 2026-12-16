@@ -39,7 +39,8 @@ enum class ComponentKind : uint16_t {
     // 图表、数学公式、Markdown、终端与代码编辑器组件
     Chart, Formula, Mermaid, Markdown, Terminal, CodeEditor, CodeDiff,
     // AI Agent 工作台与专业预览器扩展组件
-    DockSpace, RichComposer, ShortcutRecorder, TextShimmer, RichText, PdfViewer, Spreadsheet, WebView,
+    DockSpace, RichComposer, ShortcutRecorder, TextShimmer, RichText, PdfViewer, Spreadsheet, DocxViewer, PptxViewer,
+    WebView,
     Count_
 };
 

@@ -37,6 +37,11 @@ public:
     virtual void pushClip(const Rect& r) = 0;
     virtual void pushRoundRectClip(const Rect& r, const Corners& radii) = 0;
     void pushRoundRectClip(const Rect& r, float radius) { pushRoundRectClip(r, Corners(radius)); }
+    // 任意闭合矢量路径裁剪（椭圆、菱形、箭头与自定义形状图元及旋转表单元格裁剪；默认回退矩形裁剪）
+    virtual void pushPathClip(const Path& path, const Rect& bounds) {
+        (void)path;
+        pushClip(bounds);
+    }
     virtual void popClip() = 0;
     virtual void pushOpacity(float opacity) = 0;
     // 带内容边界的透明度分组：后端按紧致边界分配离屏层，避免小浮层申请整窗离屏表面

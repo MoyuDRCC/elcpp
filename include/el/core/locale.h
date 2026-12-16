@@ -100,6 +100,19 @@ struct Locale {
     std::wstring diffRevertHunk = L"还原此块到右侧";
     // SpreadsheetView
     std::wstring sheetDimStats = L"{0} 行 × {1} 列";
+    // DocumentView (Word) & SlideDeckView (PowerPoint)
+    std::wstring docOutline = L"目录";
+    std::wstring docOutlineTitle = L"大纲目录";
+    std::wstring docDefaultTitle = L"Word 文档";
+    std::wstring docStats = L"{0} 段 · {1} 页";
+    std::wstring slideEmpty = L"暂无可展示的幻灯片";
+    std::wstring slideThumbnails = L"缩略图";
+    std::wstring slideNotes = L"备注";
+    std::wstring slideHideNotes = L"隐藏备注";
+    std::wstring slideNotesTitle = L"演讲者备注";
+    std::wstring slideFitZoom = L"适应 {0}%";
+    std::wstring slideImagePlaceholder = L"图片占位";
+    std::wstring slideObjectPlaceholder = L"占位对象";
 
     bool operator==(const Locale&) const = default;
 };

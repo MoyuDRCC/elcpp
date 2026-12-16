@@ -2,6 +2,7 @@
 #pragma once
 
 #include "el/spreadsheet/style.h"
+#include "xml_cursor.h"
 
 #include <array>
 #include <cstdint>
@@ -11,8 +12,6 @@
 #include <vector>
 
 namespace el::spreadsheet::detail {
-
-class XmlCursor;
 
 struct XfEntry {
     uint32_t styleId = 0;
@@ -43,6 +42,6 @@ void parseStylesXml(std::string_view xml, XlsxStyleContext* ctx, StyleTable* sty
 uint32_t applyColorTint(uint32_t argb, double tint) noexcept;
 
 // 解析 <rPr> 或 <font> 内部字体子节点（styles.xml 与 sharedStrings 富文本共用）
-RichFontOverride parseFontSubtree(XmlCursor& cur, std::string_view endTag, const XlsxStyleContext& ctx);
+RichFontOverride parseFontSubtree(el::ooxml::XmlCursor& cur, std::string_view endTag, const XlsxStyleContext& ctx);
 
 }  // namespace el::spreadsheet::detail

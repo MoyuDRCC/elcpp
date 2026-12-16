@@ -1,4 +1,4 @@
-// 内置矢量图标：文件与存储（24 枚）。
+// 内置矢量图标：文件与存储（26 枚）。
 // 全部在 24x24 设计空间内描述，不依赖外部资源文件；查找表在文件末尾，注册表见 icon_registry.cpp。
 #include "icon_layers.h"
 #include "icon_shape.h"
@@ -295,6 +295,33 @@ void iconMarkdown(IconLayers& l) {
     l.stroke.moveTo(14.6f, 13.0f).lineTo(16.8f, 15.4f).lineTo(19.0f, 13.0f);
 }
 
+void iconFileWord(IconLayers& l) {
+    addPageBase(l);
+    // 折角文档正文区居中 W 标识
+    l.stroke.moveTo(8.1f, 11.8f)
+        .lineTo(9.4f, 17.2f)
+        .lineTo(12.0f, 13.0f)
+        .lineTo(14.6f, 17.2f)
+        .lineTo(15.9f, 11.8f);
+}
+
+void iconPresentation(IconLayers& l) {
+    const Rect screen{ 4.0f, 4.4f, 16.0f, 10.8f };
+    l.subtleFill.addRoundRect(screen, Corners(1.8f));
+    // 顶部横杆与投影幕布外框
+    l.stroke.moveTo(2.6f, 4.4f).lineTo(21.4f, 4.4f);
+    l.stroke.moveTo(4.0f, 4.4f)
+        .lineTo(4.0f, 13.4f)
+        .cubicTo(4.0f, 14.4f, 4.8f, 15.2f, 5.8f, 15.2f)
+        .lineTo(18.2f, 15.2f)
+        .cubicTo(19.2f, 15.2f, 20.0f, 14.4f, 20.0f, 13.4f)
+        .lineTo(20.0f, 4.4f);
+    // 幕布内演示趋势折线与底部支架
+    l.stroke.moveTo(7.8f, 12.0f).lineTo(10.6f, 9.2f).lineTo(12.8f, 11.0f).lineTo(16.2f, 7.8f);
+    l.stroke.moveTo(12.0f, 15.2f).lineTo(12.0f, 18.2f);
+    l.stroke.moveTo(8.2f, 20.4f).lineTo(12.0f, 18.0f).lineTo(15.8f, 20.4f);
+}
+
 const IconDef kDefs[] = {
     { L"folder", iconFolder },
     { L"folder-open", iconFolderOpen },
@@ -304,6 +331,7 @@ const IconDef kDefs[] = {
     { L"folder-tree", iconFolderTree },
     { L"file", iconFile },
     { L"file-text", iconFileText },
+    { L"file-word", iconFileWord },
     { L"file-code", iconFileCode },
     { L"file-image", iconFileImage },
     { L"file-video", iconFileVideo },
@@ -314,6 +342,7 @@ const IconDef kDefs[] = {
     { L"file-check", iconFileCheck },
     { L"file-search", iconFileSearch },
     { L"markdown", iconMarkdown },
+    { L"presentation", iconPresentation },
     { L"book-open", iconBookOpen },
     { L"notebook", iconNotebook },
     { L"inbox", iconInbox },

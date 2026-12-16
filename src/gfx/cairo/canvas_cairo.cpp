@@ -126,8 +126,10 @@ cairo_pattern_t* createLinearPattern(const LinearGradient& grad) {
 
 struct ClipRecord {
     bool round = false;
+    bool hasPath = false;
     Rect rect;
     Corners radii;
+    Path path;
     Mat3x2 transform;
     int groupDepth = 0;
 };
@@ -298,7 +300,7 @@ public:
     void pushClip(const Rect& r) override {
         if (!cr_) return;
         const Rect snapped = snapRect(r);
-        clipStack_.push_back(ClipRecord{ false, snapped, Corners{}, transformStack_.back(), groupDepth_ });
+        clipStack_.push_back(ClipRecord{ false, false, snapped, Corners{}, Path{}, transformStack_.back(), groupDepth_ });
         cairo_new_path(cr_);
         cairo_rectangle(cr_, snapped.x, snapped.y, std::max(0.f, snapped.w), std::max(0.f, snapped.h));
         cairo_clip(cr_);
@@ -307,9 +309,23 @@ public:
     void pushRoundRectClip(const Rect& r, const Corners& radii) override {
         if (!cr_) return;
         const Rect snapped = snapRect(r);
-        clipStack_.push_back(ClipRecord{ true, snapped, radii, transformStack_.back(), groupDepth_ });
+        clipStack_.push_back(ClipRecord{ true, false, snapped, radii, Path{}, transformStack_.back(), groupDepth_ });
         emitRoundRectPath(cr_, snapped, radii);
         cairo_clip(cr_);
+    }
+
+    void pushPathClip(const Path& path, const Rect& bounds) override {
+        if (!cr_) return;
+        if (path.empty()) {
+            pushClip(bounds);
+            return;
+        }
+        clipStack_.push_back(ClipRecord{ false, true, bounds, Corners{}, path, transformStack_.back(), groupDepth_ });
+        const bool evenOdd = (path.fillRule() == FillRule::EvenOdd);
+        if (evenOdd) cairo_set_fill_rule(cr_, CAIRO_FILL_RULE_EVEN_ODD);
+        emitPath(cr_, path);
+        cairo_clip(cr_);
+        if (evenOdd) cairo_set_fill_rule(cr_, CAIRO_FILL_RULE_WINDING);
     }
 
     void popClip() override {
@@ -757,7 +773,14 @@ private:
             if (clip.groupDepth < groupDepth_) continue;
             const cairo_matrix_t cm = toCairoMatrix(clip.transform, scale_);
             cairo_set_matrix(cr_, &cm);
-            if (clip.round) {
+            if (clip.hasPath) {
+                const bool evenOdd = (clip.path.fillRule() == FillRule::EvenOdd);
+                if (evenOdd) cairo_set_fill_rule(cr_, CAIRO_FILL_RULE_EVEN_ODD);
+                emitPath(cr_, clip.path);
+                cairo_clip(cr_);
+                if (evenOdd) cairo_set_fill_rule(cr_, CAIRO_FILL_RULE_WINDING);
+                continue;
+            } else if (clip.round) {
                 emitRoundRectPath(cr_, clip.rect, clip.radii);
             } else {
                 cairo_new_path(cr_);

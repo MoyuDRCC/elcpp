@@ -8,6 +8,12 @@
 namespace el::spreadsheet {
 struct Workbook;
 }
+namespace el::docx {
+struct Document;
+}
+namespace el::pptx {
+struct Presentation;
+}
 
 namespace showcase {
 
@@ -50,7 +56,9 @@ struct DocSection {
 // 每组的登记入口：按 Element Plus 文档七大分类组织
 void RegisterOverview(std::vector<DocSection>* out);
 void RegisterBasic(std::vector<DocSection>* out);
+#if !defined(EL_NO_MATH)
 void RegisterMath(std::vector<DocSection>* out);
+#endif
 void RegisterAnimation(std::vector<DocSection>* out);
 void RegisterForm(std::vector<DocSection>* out);
 void RegisterData(std::vector<DocSection>* out);
@@ -66,8 +74,18 @@ void RegisterCodeEditor(std::vector<DocSection>* out);
 void RegisterExtensions(std::vector<DocSection>* out);
 void RegisterAgentKit(std::vector<DocSection>* out);
 void RegisterAiAgent(std::vector<DocSection>* out);
+#if !defined(EL_NO_SPREADSHEET)
 void RegisterSpreadsheet(std::vector<DocSection>* out);
 std::shared_ptr<el::spreadsheet::Workbook> buildSpreadsheetDemoWorkbook();
+#endif
+#if !defined(EL_NO_DOCX)
+void RegisterDocx(std::vector<DocSection>* out);
+std::shared_ptr<el::docx::Document> buildDocxDemoDocument();
+#endif
+#if !defined(EL_NO_PPTX)
+void RegisterPptx(std::vector<DocSection>* out);
+std::shared_ptr<el::pptx::Presentation> buildPptxDemoPresentation();
+#endif
 void RegisterIde(std::vector<DocSection>* out);
 void RegisterIdeExt(std::vector<DocSection>* out);
 

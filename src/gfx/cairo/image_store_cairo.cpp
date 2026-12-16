@@ -202,6 +202,10 @@ public:
     std::size_t bytesInUse() const override { return bytes_; }
 
     ImageHandle create(const void* data, std::size_t size) override {
+        return create(data, size, ImageRequest{});
+    }
+
+    ImageHandle create(const void* data, std::size_t size, ImageRequest req) override {
         if (!data || size == 0 || size > static_cast<std::size_t>(INT32_MAX)) return {};
         int w = 0, h = 0, comp = 0;
         stbi_uc* pixels =
@@ -211,8 +215,10 @@ public:
             logMessage(LogLevel::Warn, "gfx  ", "image memory decode failed | code=6003");
             return {};
         }
-        const float k = std::min(1.f, std::min(kMaxDecodeSide / static_cast<float>(w),
-                                               kMaxDecodeSide / static_cast<float>(h)));
+        float k = std::min(1.f, std::min(kMaxDecodeSide / static_cast<float>(w),
+                                         kMaxDecodeSide / static_cast<float>(h)));
+        if (req.maxWidth > 0.f) k = std::min(k, req.maxWidth / static_cast<float>(w));
+        if (req.maxHeight > 0.f) k = std::min(k, req.maxHeight / static_cast<float>(h));
         const int dstW = std::max(1, static_cast<int>(std::floor(static_cast<float>(w) * k)));
         const int dstH = std::max(1, static_cast<int>(std::floor(static_cast<float>(h) * k)));
         cairo_surface_t* surf = createCairoSurfaceFromRgba(pixels, w, h, w * 4, dstW, dstH);

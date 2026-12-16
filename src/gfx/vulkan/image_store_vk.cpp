@@ -179,9 +179,13 @@ public:
     std::size_t bytesInUse() const override { return bytes_; }
 
     ImageHandle create(const void* data, std::size_t size) override {
+        return create(data, size, ImageRequest{});
+    }
+
+    ImageHandle create(const void* data, std::size_t size, ImageRequest req) override {
         if (!data || size == 0 || !host_->device()) return {};
         int w = 0, h = 0;
-        if (!decodeMemoryToBgra(data, size, w, h, scratch_)) {
+        if (!decodeMemoryToBgra(data, size, req, w, h, scratch_)) {
             el::logMessage(el::LogLevel::Warn, "gfx  ", "memory image decode failed | code=6003 bytes=%zu", size);
             return {};
         }
@@ -236,7 +240,8 @@ private:
 
     bool readSize(const std::wstring& path, ImageInfo& out);
     void decode(const std::wstring& path, CacheEntry& entry, float targetW, float targetH);
-    bool decodeMemoryToBgra(const void* data, std::size_t size, int& outW, int& outH, std::vector<uint8_t>& outBgra);
+    bool decodeMemoryToBgra(const void* data, std::size_t size, ImageRequest req, int& outW, int& outH,
+                            std::vector<uint8_t>& outBgra);
 
     std::unique_ptr<VkTex2D> uploadBgraTexture(int w, int h, const uint8_t* bgra) {
         auto tex = std::make_unique<VkTex2D>();
@@ -391,8 +396,8 @@ void ImageStoreVulkan::decode(const std::wstring& path, CacheEntry& entry, float
     entry.info.failed = true;
 }
 
-bool ImageStoreVulkan::decodeMemoryToBgra(const void* data, std::size_t size, int& outW, int& outH,
-                                            std::vector<uint8_t>& outBgra) {
+bool ImageStoreVulkan::decodeMemoryToBgra(const void* data, std::size_t size, ImageRequest req, int& outW, int& outH,
+                                          std::vector<uint8_t>& outBgra) {
     if (!ensureFactory()) return false;
     Microsoft::WRL::ComPtr<IWICStream> stream;
     Microsoft::WRL::ComPtr<IWICBitmapDecoder> decoder;
@@ -407,13 +412,27 @@ bool ImageStoreVulkan::decodeMemoryToBgra(const void* data, std::size_t size, in
         hr = conv->Initialize(frame.Get(), GUID_WICPixelFormat32bppPBGRA, WICBitmapDitherTypeNone, nullptr, 0.f,
                               WICBitmapPaletteTypeCustom);
     }
-    UINT w = 0, h = 0;
-    if (SUCCEEDED(hr)) hr = conv->GetSize(&w, &h);
-    if (FAILED(hr) || w == 0 || h == 0) return false;
-    outW = static_cast<int>(w);
-    outH = static_cast<int>(h);
-    outBgra.resize(static_cast<size_t>(w) * static_cast<size_t>(h) * 4u);
-    return SUCCEEDED(conv->CopyPixels(nullptr, w * 4u, static_cast<UINT>(outBgra.size()), outBgra.data()));
+    UINT origW = 0, origH = 0;
+    if (SUCCEEDED(hr)) hr = conv->GetSize(&origW, &origH);
+    if (FAILED(hr) || origW == 0 || origH == 0) return false;
+    float k = std::min(1.f, std::min(kMaxDecodeSide / static_cast<float>(origW),
+                                     kMaxDecodeSide / static_cast<float>(origH)));
+    if (req.maxWidth > 0.f) k = std::min(k, req.maxWidth / static_cast<float>(origW));
+    if (req.maxHeight > 0.f) k = std::min(k, req.maxHeight / static_cast<float>(origH));
+    const UINT dstW = std::max<UINT>(1u, static_cast<UINT>(std::floor(static_cast<float>(origW) * k)));
+    const UINT dstH = std::max<UINT>(1u, static_cast<UINT>(std::floor(static_cast<float>(origH) * k)));
+    Microsoft::WRL::ComPtr<IWICBitmapScaler> scaler;
+    IWICBitmapSource* src = conv.Get();
+    if (dstW < origW || dstH < origH) {
+        hr = factory_->CreateBitmapScaler(&scaler);
+        if (SUCCEEDED(hr)) hr = scaler->Initialize(conv.Get(), dstW, dstH, WICBitmapInterpolationModeFant);
+        if (FAILED(hr)) return false;
+        src = scaler.Get();
+    }
+    outW = static_cast<int>(dstW);
+    outH = static_cast<int>(dstH);
+    outBgra.resize(static_cast<size_t>(dstW) * static_cast<size_t>(dstH) * 4u);
+    return SUCCEEDED(src->CopyPixels(nullptr, dstW * 4u, static_cast<UINT>(outBgra.size()), outBgra.data()));
 }
 
 #else
@@ -456,15 +475,17 @@ void ImageStoreVulkan::decode(const std::wstring& path, CacheEntry& entry, float
     entry.info.failed = true;
 }
 
-bool ImageStoreVulkan::decodeMemoryToBgra(const void* data, std::size_t size, int& outW, int& outH,
-                                            std::vector<uint8_t>& outBgra) {
+bool ImageStoreVulkan::decodeMemoryToBgra(const void* data, std::size_t size, ImageRequest req, int& outW, int& outH,
+                                          std::vector<uint8_t>& outBgra) {
     int w = 0, h = 0, comp = 0;
     stbi_uc* pixels = stbi_load_from_memory(static_cast<const stbi_uc*>(data), static_cast<int>(size), &w, &h, &comp, 4);
     if (!pixels || w <= 0 || h <= 0) {
         if (pixels) stbi_image_free(pixels);
         return false;
     }
-    const float k = std::min(1.f, std::min(kMaxDecodeSide / static_cast<float>(w), kMaxDecodeSide / static_cast<float>(h)));
+    float k = std::min(1.f, std::min(kMaxDecodeSide / static_cast<float>(w), kMaxDecodeSide / static_cast<float>(h)));
+    if (req.maxWidth > 0.f) k = std::min(k, req.maxWidth / static_cast<float>(w));
+    if (req.maxHeight > 0.f) k = std::min(k, req.maxHeight / static_cast<float>(h));
     outW = std::max(1, static_cast<int>(std::floor(w * k)));
     outH = std::max(1, static_cast<int>(std::floor(h * k)));
     boxDownsampleRgbaToBgra(pixels, w, h, outW, outH, outBgra);

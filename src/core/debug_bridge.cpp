@@ -202,6 +202,8 @@ const char* componentKindName(ComponentKind kind) {
         case ComponentKind::RichText: return "RichText";
         case ComponentKind::PdfViewer: return "PdfViewer";
         case ComponentKind::Spreadsheet: return "Spreadsheet";
+        case ComponentKind::DocxViewer: return "DocxViewer";
+        case ComponentKind::PptxViewer: return "PptxViewer";
         case ComponentKind::WebView: return "WebView";
         default: return "Widget";
     }

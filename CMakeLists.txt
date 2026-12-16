@@ -32,6 +32,10 @@ option(EL_ENABLE_FORMAT "构建内置原生代码格式化引擎 (el_format)" ON
 option(EL_ENABLE_DOCK "构建内置原生 DockSpace 分栏停靠引擎 (el_dock)" ON)
 # 内置原生 Spreadsheet 虚拟二维电子表格与 CSV/TSV 引擎（纯 C++20，零外部依赖）
 option(EL_ENABLE_SPREADSHEET "构建内置原生 Spreadsheet 虚拟电子表格引擎 (el_spreadsheet)" ON)
+# 内置原生 Word (.docx) 文档引擎（纯 C++20，零外部依赖，共享 el_ooxml 底座）
+option(EL_ENABLE_DOCX "构建内置原生 Word (.docx) 文档解析与预览引擎 (el_docx)" ON)
+# 内置原生 PowerPoint (.pptx) 演示文稿引擎（纯 C++20，零外部依赖，共享 el_ooxml 底座）
+option(EL_ENABLE_PPTX "构建内置原生 PowerPoint (.pptx) 解析与预览引擎 (el_pptx)" ON)
 # 内置原生 PDF 阅读引擎（动态加载 pdfium.dll/libpdfium.so + 内置矢量回退后端，零编译期外部依赖）
 option(EL_ENABLE_PDF "构建内置原生 PDF 阅读引擎 (el_pdf)" ON)
 # 内置原生 WebView 宿主接缝（动态加载 WebView2/WebKitGTK + Airspace 自动避让，零编译期外部依赖）
@@ -110,7 +114,7 @@ set(EL_VERSION_SENTINEL "${EL_GENERATED_DIR}/el_version.always")
 set(EL_CONFIG_HEADER "${EL_GENERATED_DIR}/include/el/config.h")
 
 set(_el_cfg_lines "// 构建期生成的模块裁剪配置头。\n#pragma once\n")
-foreach(_el_mod IN ITEMS MATH MERMAID GRAPH MARKDOWN TERMINAL EDITOR FORMAT DOCK SPREADSHEET PDF WEBVIEW SYS)
+foreach(_el_mod IN ITEMS MATH MERMAID GRAPH MARKDOWN TERMINAL EDITOR FORMAT DOCK SPREADSHEET DOCX PPTX PDF WEBVIEW SYS)
   if (NOT EL_ENABLE_${_el_mod})
     string(APPEND _el_cfg_lines "#ifndef EL_NO_${_el_mod}\n#define EL_NO_${_el_mod} 1\n#endif\n")
   endif()
@@ -567,25 +571,82 @@ else()
   set(EL_OPT_DOCK_LIB "")
 endif()
 
+# ---- OOXML 共享底座（纯 C++20，零 UI / 零平台头，供 el_spreadsheet / el_docx / el_pptx 共用） ----
+if (EL_ENABLE_SPREADSHEET OR EL_ENABLE_DOCX OR EL_ENABLE_PPTX)
+  add_library(el_ooxml STATIC
+    src/ooxml/zip_archive.cpp
+    src/ooxml/xml_cursor.cpp
+    src/ooxml/relationships.cpp
+    src/ooxml/drawing_theme.cpp
+    src/ooxml/media_store.cpp
+  )
+  target_include_directories(el_ooxml PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ooxml
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/stb
+  )
+  target_link_libraries(el_ooxml PUBLIC el_iface el_support)
+  target_link_libraries(el_ooxml PRIVATE el_internal_flags)
+  set(EL_OPT_OOXML_LIB el_ooxml)
+else()
+  set(EL_OPT_OOXML_LIB "")
+endif()
+
 # ---- Spreadsheet 原生虚拟电子表格引擎（纯 C++20，零 UI / 零平台头） ----
 if (EL_ENABLE_SPREADSHEET)
   add_library(el_spreadsheet STATIC
     src/spreadsheet/workbook.cpp
-    src/spreadsheet/zip_inflate.cpp
-    src/spreadsheet/xml_cursor.cpp
     src/spreadsheet/xlsx_styles.cpp
     src/spreadsheet/number_format.cpp
     src/spreadsheet/xlsx_loader.cpp
   )
   target_include_directories(el_spreadsheet PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/src/spreadsheet
-    ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/stb
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ooxml
   )
-  target_link_libraries(el_spreadsheet PUBLIC el_iface el_support)
+  target_link_libraries(el_spreadsheet PUBLIC el_iface el_support el_ooxml)
   target_link_libraries(el_spreadsheet PRIVATE el_internal_flags)
   set(EL_OPT_SPREADSHEET_LIB el_spreadsheet)
 else()
   set(EL_OPT_SPREADSHEET_LIB "")
+endif()
+
+# ---- Word (.docx) 原生文档解析引擎（纯 C++20，零 UI / 零平台头） ----
+if (EL_ENABLE_DOCX)
+  add_library(el_docx STATIC
+    src/docx/docx_styles.cpp
+    src/docx/docx_numbering.cpp
+    src/docx/docx_omml.cpp
+    src/docx/docx_table.cpp
+    src/docx/docx_loader.cpp
+  )
+  target_include_directories(el_docx PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/docx
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ooxml
+  )
+  target_link_libraries(el_docx PUBLIC el_iface el_support el_ooxml)
+  target_link_libraries(el_docx PRIVATE el_internal_flags)
+  set(EL_OPT_DOCX_LIB el_docx)
+else()
+  set(EL_OPT_DOCX_LIB "")
+endif()
+
+# ---- PowerPoint (.pptx) 原生演示文稿解析引擎（纯 C++20，零 UI / 零平台头） ----
+if (EL_ENABLE_PPTX)
+  add_library(el_pptx STATIC
+    src/pptx/pptx_master.cpp
+    src/pptx/pptx_geometry.cpp
+    src/pptx/pptx_table.cpp
+    src/pptx/pptx_loader.cpp
+  )
+  target_include_directories(el_pptx PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/pptx
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/ooxml
+  )
+  target_link_libraries(el_pptx PUBLIC el_iface el_support el_ooxml)
+  target_link_libraries(el_pptx PRIVATE el_internal_flags)
+  set(EL_OPT_PPTX_LIB el_pptx)
+else()
+  set(EL_OPT_PPTX_LIB "")
 endif()
 
 # ---- PDF 原生阅读引擎（运行时动态加载 pdfium + Windows 原生 Windows.Data.Pdf + 内置矢量回退光栅，零编译期外部依赖） ----
@@ -690,6 +751,25 @@ if (NOT EL_ENABLE_SPREADSHEET)
     ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/spreadsheet_interact.cpp)
   target_compile_definitions(el_iface INTERFACE EL_NO_SPREADSHEET=1)
 endif()
+if (NOT EL_ENABLE_DOCX)
+  list(REMOVE_ITEM EL_WIDGET_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/docx_viewer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/docx_viewer_paint.cpp)
+  target_compile_definitions(el_iface INTERFACE EL_NO_DOCX=1)
+endif()
+if (NOT EL_ENABLE_PPTX)
+  list(REMOVE_ITEM EL_WIDGET_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/pptx_viewer.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/pptx_viewer_paint.cpp)
+  target_compile_definitions(el_iface INTERFACE EL_NO_PPTX=1)
+endif()
+if (NOT (EL_ENABLE_DOCX OR EL_ENABLE_PPTX))
+  list(REMOVE_ITEM EL_WIDGET_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/doc_media_cache.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/doc_paint_primitives.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/doc_inline_layout.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/doc_table_paint.cpp)
+endif()
 if (NOT EL_ENABLE_PDF)
   list(REMOVE_ITEM EL_WIDGET_SOURCES
     ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/pdf_viewer.cpp
@@ -705,7 +785,7 @@ if (NOT EL_ENABLE_MATH)
   target_compile_definitions(el_iface INTERFACE EL_NO_MATH=1)
 endif()
 add_library(el_widgets STATIC ${EL_WIDGET_SOURCES})
-target_link_libraries(el_widgets PUBLIC el_core el_gfx_common ${EL_OPT_MATH_LIB} ${EL_OPT_MERMAID_LIB} ${EL_OPT_GRAPH_LIB} ${EL_OPT_MARKDOWN_LIB} ${EL_OPT_TERMINAL_LIB} ${EL_OPT_EDITOR_LIB} ${EL_OPT_DOCK_LIB} ${EL_OPT_SPREADSHEET_LIB} ${EL_OPT_PDF_LIB})
+target_link_libraries(el_widgets PUBLIC el_core el_gfx_common ${EL_OPT_MATH_LIB} ${EL_OPT_MERMAID_LIB} ${EL_OPT_GRAPH_LIB} ${EL_OPT_MARKDOWN_LIB} ${EL_OPT_TERMINAL_LIB} ${EL_OPT_EDITOR_LIB} ${EL_OPT_DOCK_LIB} ${EL_OPT_OOXML_LIB} ${EL_OPT_SPREADSHEET_LIB} ${EL_OPT_DOCX_LIB} ${EL_OPT_PPTX_LIB} ${EL_OPT_PDF_LIB})
 target_link_libraries(el_widgets PRIVATE el_internal_flags)
 if (EL_ENABLE_MATH)
   target_compile_definitions(el_widgets PRIVATE EL_HAS_MATH=1)
@@ -730,6 +810,12 @@ if (EL_ENABLE_DOCK)
 endif()
 if (EL_ENABLE_SPREADSHEET)
   target_compile_definitions(el_widgets PRIVATE EL_HAS_SPREADSHEET=1)
+endif()
+if (EL_ENABLE_DOCX)
+  target_compile_definitions(el_widgets PRIVATE EL_HAS_DOCX=1)
+endif()
+if (EL_ENABLE_PPTX)
+  target_compile_definitions(el_widgets PRIVATE EL_HAS_PPTX=1)
 endif()
 if (EL_ENABLE_PDF)
   target_compile_definitions(el_widgets PRIVATE EL_HAS_PDF=1)
@@ -816,7 +902,7 @@ if (EL_BUILD_DEMOS)
     demos/demo/content/catalog.cpp
     demos/demo/content/sections_overview.cpp
     demos/demo/content/sections_basic.cpp
-    demos/demo/content/sections_math.cpp
+    $<$<BOOL:${EL_ENABLE_MATH}>:demos/demo/content/sections_math.cpp>
     demos/demo/content/sections_animation.cpp
     demos/demo/content/sections_form.cpp
     demos/demo/content/sections_data.cpp
@@ -832,7 +918,9 @@ if (EL_BUILD_DEMOS)
     demos/demo/content/sections_extensions.cpp
     demos/demo/content/sections_agent_kit.cpp
     demos/demo/content/sections_ai_agent.cpp
-    demos/demo/content/sections_spreadsheet.cpp
+    $<$<BOOL:${EL_ENABLE_SPREADSHEET}>:demos/demo/content/sections_spreadsheet.cpp>
+    $<$<BOOL:${EL_ENABLE_DOCX}>:demos/demo/content/sections_docx.cpp>
+    $<$<BOOL:${EL_ENABLE_PPTX}>:demos/demo/content/sections_pptx.cpp>
     demos/demo/content/sections_ide.cpp
     demos/demo/content/sections_ide_ext.cpp
     demos/demo/content/sections_additions_display.cpp
@@ -869,8 +957,18 @@ if (EL_BUILD_DEMOS)
     endif()
     if (EL_ENABLE_SPREADSHEET)
       add_executable(spreadsheet_test tools/spreadsheet_bench/spreadsheet_test.cpp)
-      target_include_directories(spreadsheet_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/spreadsheet)
-      target_link_libraries(spreadsheet_test PRIVATE el_spreadsheet)
+      target_include_directories(spreadsheet_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/spreadsheet
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ooxml)
+      target_link_libraries(spreadsheet_test PRIVATE el_spreadsheet el_ooxml)
+    endif()
+    if (EL_ENABLE_DOCX OR EL_ENABLE_PPTX)
+      add_executable(office_test tools/office_bench/office_test.cpp)
+      target_include_directories(office_test PRIVATE
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/ooxml
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/docx
+        ${CMAKE_CURRENT_SOURCE_DIR}/src/pptx)
+      target_link_libraries(office_test PRIVATE el_ooxml ${EL_OPT_DOCX_LIB} ${EL_OPT_PPTX_LIB})
     endif()
     if (EL_ENABLE_AUTOMATION AND EL_ENABLE_SYS)
       add_executable(el_auto tools/el_auto/main.cpp)
@@ -973,7 +1071,10 @@ if (EL_BUILD_SDK)
     ${EL_OPT_EDITOR_LIB}
     ${EL_OPT_FORMAT_LIB}
     ${EL_OPT_DOCK_LIB}
+    ${EL_OPT_OOXML_LIB}
     ${EL_OPT_SPREADSHEET_LIB}
+    ${EL_OPT_DOCX_LIB}
+    ${EL_OPT_PPTX_LIB}
     ${EL_OPT_PDF_LIB}
     ${EL_OPT_SYS_LIB}
     ${EL_OPT_DEVTOOLS_LIB}
@@ -1015,51 +1116,10 @@ if (EL_BUILD_SDK)
     )
   else()
     set(EL_SDK_LIB_PATH "${EL_SDK_LIB_DIR}/$<IF:$<CONFIG:Debug>,libelcppd.a,libelcpp.a>")
-    set(_el_merge_list
-      "$<TARGET_FILE:el_app>;$<TARGET_FILE:el_widgets>;$<TARGET_FILE:el_core>;$<TARGET_FILE:${EL_GFX_BACKEND}>;$<TARGET_FILE:el_gfx_memfonts>;$<TARGET_FILE:el_gfx_common>;$<TARGET_FILE:el_gfx_icons>;$<TARGET_FILE:${EL_PLAT_BACKEND}>;$<TARGET_FILE:el_support>"
-    )
-    if (EL_ENABLE_MATH)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_math>")
-    endif()
-    if (EL_ENABLE_MERMAID)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_mermaid>")
-    endif()
-    if (EL_ENABLE_GRAPH)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_graph>")
-    endif()
-    if (EL_ENABLE_MARKDOWN)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_markdown>")
-    endif()
-    if (EL_ENABLE_TERMINAL)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_terminal>")
-    endif()
-    if (EL_ENABLE_EDITOR)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_editor>")
-    endif()
-    if (EL_ENABLE_FORMAT)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_format>")
-    endif()
-    if (EL_ENABLE_DOCK)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_dock>")
-    endif()
-    if (EL_ENABLE_SPREADSHEET)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_spreadsheet>")
-    endif()
-    if (EL_ENABLE_PDF)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_pdf>")
-    endif()
-    if (EL_ENABLE_SYS)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_sys>")
-    endif()
-    if (EL_ENABLE_INSPECTOR)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_devtools>")
-    endif()
-    if (EL_ENABLE_AUTOMATION)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_automation>")
-    endif()
-    if (EL_ENABLE_VULKAN)
-      list(APPEND _el_merge_list "$<TARGET_FILE:el_gfx_vulkan>")
-    endif()
+    set(_el_merge_list "")
+    foreach(_el_lib_target IN LISTS EL_SDK_COMPONENT_LIBS)
+      list(APPEND _el_merge_list "$<TARGET_FILE:${_el_lib_target}>")
+    endforeach()
     add_custom_command(
       OUTPUT "${EL_SDK_LIB_PATH}"
       DEPENDS ${EL_SDK_COMPONENT_LIBS} "${CMAKE_CURRENT_SOURCE_DIR}/cmake/merge_static_libs.cmake"

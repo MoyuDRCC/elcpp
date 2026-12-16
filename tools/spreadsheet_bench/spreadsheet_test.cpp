@@ -4,7 +4,7 @@
 #include "number_format.h"
 #include "xlsx_styles.h"
 #include "xml_cursor.h"
-#include "zip_inflate.h"
+#include "zip_archive.h"
 
 #include <chrono>
 #include <cmath>
@@ -182,7 +182,7 @@ void testStyleTableAndHiddenMetrics() {
 }
 
 void testZipInflateAndQuota() {
-    using namespace el::spreadsheet::detail;
+    using namespace el::ooxml;
 
     // 1. Stored + Data Descriptor (Local Header size=0)
     // 2. Deflate 预置 raw deflate 块（"hello xlsx" 的标准静态未压缩/固定哈夫曼 RFC 1951 字节流）
@@ -200,7 +200,7 @@ void testZipInflateAndQuota() {
         { "compressed.txt", rawDeflate, 8, 10, false },
     });
 
-    std::unordered_map<std::string, ZipEntryMeta> entries;
+    ZipEntryMap entries;
     std::string err;
     CHECK(indexZipArchive(zip, ZipQuota{}, &entries, &err));
     CHECK(entries.size() == 2u);
@@ -239,7 +239,7 @@ void testZipInflateAndQuota() {
 }
 
 void testXmlCursor() {
-    using namespace el::spreadsheet::detail;
+    using namespace el::ooxml;
     const std::string xml =
         "<?xml version=\"1.0\" encoding=\"UTF-8\"?>"
         "<!-- comment <ignored/> -->"

@@ -5,7 +5,7 @@
 #include "utf.h"
 #include "xlsx_styles.h"
 #include "xml_cursor.h"
-#include "zip_inflate.h"
+#include "zip_archive.h"
 
 #include <algorithm>
 #include <cctype>
@@ -20,6 +20,7 @@ namespace el::spreadsheet {
 namespace {
 
 using namespace detail;
+using namespace el::ooxml;
 
 struct SharedStringItem {
     std::wstring plain;
@@ -660,7 +661,7 @@ bool Workbook::parseXlsx(std::span<const uint8_t> bytes,
     quota.maxSingleEntryBytes = opt.maxFileBytes;
     quota.maxUncompressedTotal = opt.maxUncompressedBytes;
 
-    std::unordered_map<std::string, ZipEntryMeta> entries;
+    ZipEntryMap entries;
     if (!indexZipArchive(bytes, quota, &entries, outError)) return false;
 
     auto extractByName = [&](std::string_view name, std::string* dst) -> bool {

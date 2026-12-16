@@ -1,6 +1,7 @@
 // OOXML 主题色板、64 色调色板、HLS tint、cellStyleXfs 继承与 styles.xml 解析实现。
 #include "xlsx_styles.h"
 
+#include "drawing_theme.h"
 #include "utf.h"
 #include "xml_cursor.h"
 
@@ -10,6 +11,8 @@
 
 namespace el::spreadsheet::detail {
 namespace {
+
+using namespace el::ooxml;
 
 constexpr uint32_t kIndexedPalette[64] = {
     0xFF000000u, 0xFFFFFFFFu, 0xFFFF0000u, 0xFF00FF00u, 0xFF0000FFu, 0xFFFFFF00u, 0xFFFF00FFu, 0xFF00FFFFu,
@@ -206,48 +209,7 @@ XfRaw parseXfElement(XmlCursor& cur, const XmlToken& openTok) {
 XlsxStyleContext::XlsxStyleContext() : themeColors(kDefaultThemeColors) {}
 
 uint32_t applyColorTint(uint32_t argb, double tint) noexcept {
-    if (std::fabs(tint) < 1e-6) return argb;
-    tint = std::clamp(tint, -1.0, 1.0);
-    const double r = static_cast<double>((argb >> 16) & 0xFFu) / 255.0;
-    const double g = static_cast<double>((argb >> 8) & 0xFFu) / 255.0;
-    const double b = static_cast<double>(argb & 0xFFu) / 255.0;
-    const double maxc = std::max({ r, g, b });
-    const double minc = std::min({ r, g, b });
-    const double d = maxc - minc;
-
-    double h = 0.0, s = 0.0;
-    double l = (maxc + minc) * 0.5;
-    if (d > 1e-9) {
-        s = (l > 0.5) ? (d / (2.0 - maxc - minc)) : (d / (maxc + minc));
-        if (maxc == r) h = (g - b) / d + (g < b ? 6.0 : 0.0);
-        else if (maxc == g) h = (b - r) / d + 2.0;
-        else h = (r - g) / d + 4.0;
-        h /= 6.0;
-    }
-
-    l = (tint < 0.0) ? (l * (1.0 + tint)) : (l * (1.0 - tint) + tint);
-    l = std::clamp(l, 0.0, 1.0);
-
-    auto hue2rgb = [](double p, double q, double t) {
-        if (t < 0.0) t += 1.0;
-        if (t > 1.0) t -= 1.0;
-        if (t < 1.0 / 6.0) return p + (q - p) * 6.0 * t;
-        if (t < 0.5) return q;
-        if (t < 2.0 / 3.0) return p + (q - p) * (2.0 / 3.0 - t) * 6.0;
-        return p;
-    };
-    double nr = l, ng = l, nb = l;
-    if (s > 1e-9) {
-        const double q = (l < 0.5) ? (l * (1.0 + s)) : (l + s - l * s);
-        const double p = 2.0 * l - q;
-        nr = hue2rgb(p, q, h + 1.0 / 3.0);
-        ng = hue2rgb(p, q, h);
-        nb = hue2rgb(p, q, h - 1.0 / 3.0);
-    }
-    const auto toByte = [](double v) -> uint32_t {
-        return static_cast<uint32_t>(std::clamp(std::lround(v * 255.0), 0l, 255l));
-    };
-    return (argb & 0xFF000000u) | (toByte(nr) << 16) | (toByte(ng) << 8) | toByte(nb);
+    return el::ooxml::applyColorTint(argb, tint);
 }
 
 uint32_t XlsxStyleContext::resolveColorAttrs(std::string_view rawAttrs) const noexcept {
@@ -278,7 +240,7 @@ std::string_view XlsxStyleContext::findCustomNumFmt(int numFmtId) const noexcept
     return it == customNumFmts.end() ? std::string_view{} : std::string_view(it->second);
 }
 
-RichFontOverride parseFontSubtree(XmlCursor& cur, std::string_view endTag, const XlsxStyleContext& ctx) {
+RichFontOverride parseFontSubtree(el::ooxml::XmlCursor& cur, std::string_view endTag, const XlsxStyleContext& ctx) {
     RichFontOverride f;
     XmlToken tok;
     while (cur.next(&tok)) {

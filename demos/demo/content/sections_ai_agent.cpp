@@ -7,7 +7,9 @@
 #include "el/dock/model.h"
 #include "el/gfx/image.h"
 #include "el/pdf/document.h"
+#if !defined(EL_NO_SPREADSHEET)
 #include "el/spreadsheet/workbook.h"
+#endif
 #include "el/widgets/code_editor.h"
 #include "el/widgets/display.h"
 #include "el/widgets/dock_space.h"
@@ -16,7 +18,9 @@
 #include "el/widgets/pdf_viewer.h"
 #include "el/widgets/rich_composer.h"
 #include "el/widgets/shortcut_recorder.h"
+#if !defined(EL_NO_SPREADSHEET)
 #include "el/widgets/spreadsheet.h"
+#endif
 #include "el/widgets/terminal.h"
 #include "el/widgets/webview.h"
 
@@ -255,7 +259,11 @@ void demoAgentWorkbench() {
     auto pdfDoc = UseMemo<std::shared_ptr<pdf::PdfDocument>>(3, [] {
         return pdf::PdfDocument::createDemoDocument(L"elcpp Native Agent Architecture");
     });
+#if !defined(EL_NO_SPREADSHEET)
     auto workbook = UseMemo<std::shared_ptr<spreadsheet::Workbook>>(4, [] { return buildSpreadsheetDemoWorkbook(); });
+#else
+    const int workbook = 0;
+#endif
 
     auto dockModel = UseMemo<std::shared_ptr<dock::DockModel>>(5, [] {
         auto dm = std::make_shared<dock::DockModel>();
@@ -405,7 +413,14 @@ void demoAgentWorkbench() {
                         } else if (tab.kind == L"pdf") {
                             PdfViewer(PdfViewerProps{ .document = pdfDoc, .initialZoom = 0.72f }, Mod().fillMaxSize());
                         } else if (tab.kind == L"sheet") {
+#if !defined(EL_NO_SPREADSHEET)
                             SpreadsheetView(SpreadsheetViewProps{ .workbook = workbook }, Mod().fillMaxSize());
+#else
+                            (void)workbook;
+                            Box(Mod().fillMaxSize().padding(16.f), [] {
+                                Text(L"el_spreadsheet 已裁剪 (EL_ENABLE_SPREADSHEET=OFF)");
+                            });
+#endif
                         } else if (tab.kind == L"term") {
                             Terminal(TerminalProps{ .model = termModel, .readOnly = true }, Mod().fillMaxSize());
                         } else {
