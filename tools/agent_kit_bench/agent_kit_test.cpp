@@ -261,7 +261,8 @@ void testSpreadsheetAndPerf() {
     CHECK(s.findCell(1, 0)->text == L"Alice, Jr.");
     CHECK(s.findCell(1, 1)->text == L"Line1\nLine2");
     CHECK(s.findCell(2, 1)->text == L"He said \"Hi\"");
-    CHECK(s.findCell(2, 2)->numeric);
+    CHECK(s.findCell(2, 2)->isNumeric());
+    CHECK(wb.styles.get(s.findCell(0, 0)->styleId).font.bold);
     CHECK(el::spreadsheet::Sheet::colLabel(0) == L"A");
     CHECK(el::spreadsheet::Sheet::colLabel(26) == L"AA");
     CHECK(s.formatSelectionTsv(1, 0, 2, 2).find(L"\t") != std::wstring::npos);

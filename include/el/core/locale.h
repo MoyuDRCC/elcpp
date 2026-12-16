@@ -98,6 +98,8 @@ struct Locale {
     std::wstring diffPrevChange = L"上一变更";
     std::wstring diffNextChange = L"下一变更";
     std::wstring diffRevertHunk = L"还原此块到右侧";
+    // SpreadsheetView
+    std::wstring sheetDimStats = L"{0} 行 × {1} 列";
 
     bool operator==(const Locale&) const = default;
 };

@@ -31,102 +31,6 @@ namespace {
 
 // ---- 公共演示数据构造 ----
 
-std::shared_ptr<spreadsheet::Workbook> buildDemoWorkbook() {
-    auto wb = std::make_shared<spreadsheet::Workbook>();
-
-    // Sheet 1: 冻结表头 + 合并标题 + 公式栏演示
-    {
-        spreadsheet::Sheet s;
-        s.name = L"性能基准汇总";
-        s.frozenRows = 2;
-        s.frozenCols = 1;
-        s.colWidths = { 164.f, 118.f, 118.f, 118.f, 148.f, 180.f };
-        s.addMerge(0, 0, 0, 5);
-        spreadsheet::Cell title;
-        title.text = L"elcpp Native AI Agent Framework — 2026 Q4 性能与资源基准表";
-        title.bold = true;
-        title.align = spreadsheet::CellAlign::Center;
-        title.bgArgb = 0x223B82F6u;
-        s.setCell(0, 0, title);
-
-        const wchar_t* headers[] = { L"核心模块", L"Win D2D (ms)", L"Win Vulkan (ms)", L"Linux Cairo (ms)", L"常驻内存 (MB)",
-                                     L"备注" };
-        for (int c = 0; c < 6; ++c) s.setText(1, c, headers[c], true);
-
-        struct RowDef {
-            const wchar_t* mod;
-            const wchar_t* d2d;
-            const wchar_t* vk;
-            const wchar_t* cairo;
-            const wchar_t* mem;
-            const wchar_t* formula;
-            const wchar_t* note;
-        };
-        const RowDef rows[] = {
-            { L"el_dock (DockSpace)", L"0.42", L"0.31", L"0.68", L"1.2", L"=AVG(B3:D3)", L"支持 keepMounted 零重建" },
-            { L"el_spreadsheet (100K行)", L"0.85", L"0.62", L"1.24", L"8.4", L"=B4*0.73", L"O(log N) 二分可见区裁剪" },
-            { L"el_pdf (异步光栅)", L"0.38", L"0.29", L"0.55", L"14.0", L"=MIN(B5:D5)", L"16M 像素硬上限 + LRU" },
-            { L"el_markdown (增量)", L"0.51", L"0.39", L"0.81", L"2.1", L"=SUM(B3:B6)", L"支持 YAML Frontmatter 卡片" },
-            { L"el_terminal (VT500)", L"0.34", L"0.26", L"0.61", L"3.8", L"=B7+C7", L"10K 滚回 + 双缓冲零抖动" },
-            { L"el_editor (PieceTree)", L"0.49", L"0.35", L"0.77", L"4.6", L"=B8*1.0", L"支持 flashLine 跳转闪光" },
-            { L"RichComposer", L"0.22", L"0.18", L"0.37", L"0.8", L"=MAX(B3:B9)", L"@ / 胶囊 + 粘贴图片 + 拖放" },
-            { L"Idle 静止态", L"0.00", L"0.00", L"0.00", L"24.5", L"=0", L"0% CPU / 0 帧唤醒" },
-        };
-        for (int i = 0; i < 8; ++i) {
-            const int r = i + 2;
-            s.setText(r, 0, rows[i].mod, true);
-            s.setText(r, 1, rows[i].d2d);
-            s.setText(r, 2, rows[i].vk);
-            s.setText(r, 3, rows[i].cairo);
-            spreadsheet::Cell memCell;
-            memCell.text = rows[i].mem;
-            memCell.formula = rows[i].formula;
-            memCell.numeric = true;
-            s.setCell(r, 4, memCell);
-            s.setText(r, 5, rows[i].note);
-        }
-        s.rebuildMetrics();
-        wb->sheets.push_back(std::move(s));
-    }
-
-    // Sheet 2: 20,000 行大数据压力测试表（验证二维虚拟化滚动零卡顿）
-    {
-        spreadsheet::Sheet big;
-        big.name = L"20,000行日志压测";
-        big.frozenRows = 1;
-        big.frozenCols = 1;
-        big.colWidths = { 84.f, 150.f, 110.f, 96.f, 110.f, 220.f };
-        big.setText(0, 0, L"ID", true);
-        big.setText(0, 1, L"Task Name", true);
-        big.setText(0, 2, L"Latency (ms)", true);
-        big.setText(0, 3, L"Tokens", true);
-        big.setText(0, 4, L"Status", true);
-        big.setText(0, 5, L"Trace Summary", true);
-        big.rows = 20001;
-        big.cols = 6;
-        // 填充前 120 行 + 稀疏关键里程碑行（验证稀疏存储内存极低，同时滚到底部仍有真实数据）
-        for (int r = 1; r <= 120; ++r) {
-            big.setText(r, 0, L"#" + std::to_wstring(r));
-            big.setText(r, 1, L"agent-step-" + std::to_wstring(r));
-            big.setText(r, 2, std::to_wstring(12 + (r * 7) % 180) + L".4");
-            big.setText(r, 3, std::to_wstring(240 + (r * 53) % 4200));
-            big.setText(r, 4, (r % 9 == 0) ? L"Cached" : L"OK");
-            big.setText(r, 5, L"Virtual viewport row " + std::to_wstring(r) + L" · Ctrl+C copies TSV");
-        }
-        for (int r : { 5000, 10000, 15000, 19999, 20000 }) {
-            big.setText(r, 0, L"#" + std::to_wstring(r));
-            big.setText(r, 1, L"milestone-" + std::to_wstring(r));
-            big.setText(r, 2, L"0.41");
-            big.setText(r, 3, L"2048");
-            big.setText(r, 4, L"Verified");
-            big.setText(r, 5, L"20,000-row virtualized grid bottom reach verified!");
-        }
-        big.rebuildMetrics();
-        wb->sheets.push_back(std::move(big));
-    }
-    return wb;
-}
-
 const char* kDemoSvgArchitecture = R"svg(
 <svg viewBox="0 0 420 220" width="420" height="220" xmlns="http://www.w3.org/2000/svg">
   <rect x="8" y="8" width="404" height="204" rx="14" fill="#0F172A" stroke="#334155" stroke-width="2"/>
@@ -351,13 +255,13 @@ void demoAgentWorkbench() {
     auto pdfDoc = UseMemo<std::shared_ptr<pdf::PdfDocument>>(3, [] {
         return pdf::PdfDocument::createDemoDocument(L"elcpp Native Agent Architecture");
     });
-    auto workbook = UseMemo<std::shared_ptr<spreadsheet::Workbook>>(4, [] { return buildDemoWorkbook(); });
+    auto workbook = UseMemo<std::shared_ptr<spreadsheet::Workbook>>(4, [] { return buildSpreadsheetDemoWorkbook(); });
 
     auto dockModel = UseMemo<std::shared_ptr<dock::DockModel>>(5, [] {
         auto dm = std::make_shared<dock::DockModel>();
         dock::TabId tCode = dm->openContent(L"code", L"agent_core.cpp", L"agent_core.cpp", L"file-code", true, true);
         dm->openContent(L"pdf", L"spec", L"架构规范.pdf", L"file-text", true, true);
-        dm->openContent(L"sheet", L"bench", L"基准数据.csv", L"table", true, true);
+        dm->openContent(L"sheet", L"bench", L"季度报表.xlsx", L"table", true, true);
         dock::TabId tTerm = dm->openContent(L"term", L"build", L"构建终端", L"terminal", true, true);
         if (auto p = dm->ownerPaneOf(tCode); p.valid()) {
             dm->splitPaneWithTab(p, Orientation::Vertical, tTerm, true);
@@ -655,16 +559,7 @@ void demoPdfViewer() {
 }
 
 // ============================================================
-// 6. 文档 — SpreadsheetView 二维虚拟电子表格
-// ============================================================
-
-void demoSpreadsheetView() {
-    auto wb = UseMemo<std::shared_ptr<spreadsheet::Workbook>>(1, [] { return buildDemoWorkbook(); });
-    SpreadsheetView(SpreadsheetViewProps{ .workbook = wb }, Mod().fillMaxWidth().fixedHeight(400.f));
-}
-
-// ============================================================
-// 7. 基础 — 静态 SVG 矢量文档 + 内联交互缩放平移 + ImageStore 预算监控
+// 6. 基础 — 静态 SVG 矢量文档 + 内联交互缩放平移 + ImageStore 预算监控
 // ============================================================
 
 void demoSvgAndInteractiveImage() {
@@ -971,15 +866,6 @@ const Example kPdfExamples[] = {
 PdfViewer(PdfViewerProps{ .document = doc, .initialZoom = 1.0f });)cpp" },
 };
 
-const Example kSheetExamples[] = {
-    { "冻结行列、合并单元格与 20,000 行虚拟电子表格",
-      "支持冻结顶行/左列、合并单元格、顶部公式栏、多工作表切换、键盘导航与选区 Ctrl+C 导出 Excel 兼容 TSV。",
-      demoSpreadsheetView,
-      R"cpp(auto wb = std::make_shared<spreadsheet::Workbook>();
-spreadsheet::Workbook::loadCsvFile(L"data.csv", wb.get());
-SpreadsheetView(SpreadsheetViewProps{ .workbook = wb });)cpp" },
-};
-
 const Example kSvgImageExamples[] = {
     { "零依赖静态 SVG 矢量文档与内联交互缩放平移",
       "直接将 <svg> 解析为 Path 经三后端 Canvas 原生矢量绘制（高 DPI 锐利无锯齿），同时开启 interactive 滚轮缩放与拖拽平移。",
@@ -1057,15 +943,6 @@ void RegisterAiAgent(std::vector<DocSection>* out) {
         .desc = "运行时动态加载 PDFium + 内置矢量回退后端，后台单工作线程异步光栅与文本拖选复制。",
         .examples = kPdfExamples,
         .exampleCount = std::size(kPdfExamples),
-        .status = "新增",
-    });
-    out->push_back(DocSection{
-        .id = "spreadsheet",
-        .group = "文档",
-        .title = "电子表格",
-        .desc = "十万级单元格二维虚拟网格、RFC 4180 CSV/TSV 解析、冻结行列、合并单元格与 TSV 复制。",
-        .examples = kSheetExamples,
-        .exampleCount = std::size(kSheetExamples),
         .status = "新增",
     });
     out->push_back(DocSection{

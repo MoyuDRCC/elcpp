@@ -2,7 +2,12 @@
 #pragma once
 
 #include <cstddef>
+#include <memory>
 #include <vector>
+
+namespace el::spreadsheet {
+struct Workbook;
+}
 
 namespace showcase {
 
@@ -61,6 +66,8 @@ void RegisterCodeEditor(std::vector<DocSection>* out);
 void RegisterExtensions(std::vector<DocSection>* out);
 void RegisterAgentKit(std::vector<DocSection>* out);
 void RegisterAiAgent(std::vector<DocSection>* out);
+void RegisterSpreadsheet(std::vector<DocSection>* out);
+std::shared_ptr<el::spreadsheet::Workbook> buildSpreadsheetDemoWorkbook();
 void RegisterIde(std::vector<DocSection>* out);
 void RegisterIdeExt(std::vector<DocSection>* out);
 

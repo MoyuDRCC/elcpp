@@ -569,7 +569,18 @@ endif()
 
 # ---- Spreadsheet 原生虚拟电子表格引擎（纯 C++20，零 UI / 零平台头） ----
 if (EL_ENABLE_SPREADSHEET)
-  add_library(el_spreadsheet STATIC src/spreadsheet/workbook.cpp)
+  add_library(el_spreadsheet STATIC
+    src/spreadsheet/workbook.cpp
+    src/spreadsheet/zip_inflate.cpp
+    src/spreadsheet/xml_cursor.cpp
+    src/spreadsheet/xlsx_styles.cpp
+    src/spreadsheet/number_format.cpp
+    src/spreadsheet/xlsx_loader.cpp
+  )
+  target_include_directories(el_spreadsheet PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/spreadsheet
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/third_party/stb
+  )
   target_link_libraries(el_spreadsheet PUBLIC el_iface el_support)
   target_link_libraries(el_spreadsheet PRIVATE el_internal_flags)
   set(EL_OPT_SPREADSHEET_LIB el_spreadsheet)
@@ -672,7 +683,11 @@ if (NOT EL_ENABLE_DOCK)
   target_compile_definitions(el_iface INTERFACE EL_NO_DOCK=1)
 endif()
 if (NOT EL_ENABLE_SPREADSHEET)
-  list(REMOVE_ITEM EL_WIDGET_SOURCES ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/spreadsheet.cpp)
+  list(REMOVE_ITEM EL_WIDGET_SOURCES
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/spreadsheet.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/spreadsheet_paint.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/spreadsheet_text.cpp
+    ${CMAKE_CURRENT_SOURCE_DIR}/src/widgets/spreadsheet_interact.cpp)
   target_compile_definitions(el_iface INTERFACE EL_NO_SPREADSHEET=1)
 endif()
 if (NOT EL_ENABLE_PDF)
@@ -817,6 +832,7 @@ if (EL_BUILD_DEMOS)
     demos/demo/content/sections_extensions.cpp
     demos/demo/content/sections_agent_kit.cpp
     demos/demo/content/sections_ai_agent.cpp
+    demos/demo/content/sections_spreadsheet.cpp
     demos/demo/content/sections_ide.cpp
     demos/demo/content/sections_ide_ext.cpp
     demos/demo/content/sections_additions_display.cpp
@@ -850,6 +866,11 @@ if (EL_BUILD_DEMOS)
     if (EL_ENABLE_FORMAT)
       add_executable(format_test tools/format_bench/format_test.cpp)
       target_link_libraries(format_test PRIVATE el_format)
+    endif()
+    if (EL_ENABLE_SPREADSHEET)
+      add_executable(spreadsheet_test tools/spreadsheet_bench/spreadsheet_test.cpp)
+      target_include_directories(spreadsheet_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src/spreadsheet)
+      target_link_libraries(spreadsheet_test PRIVATE el_spreadsheet)
     endif()
     if (EL_ENABLE_AUTOMATION AND EL_ENABLE_SYS)
       add_executable(el_auto tools/el_auto/main.cpp)

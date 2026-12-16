@@ -26,6 +26,7 @@ std::vector<DocSection> build() {
     RegisterExtensions(&all);
     RegisterAgentKit(&all);
     RegisterAiAgent(&all);
+    RegisterSpreadsheet(&all);
     RegisterIde(&all);
     RegisterIdeExt(&all);
     // 新增组件按分组追加；分组标题由 showcase 按 group 变化绘制
