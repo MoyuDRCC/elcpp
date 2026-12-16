@@ -227,12 +227,13 @@ bool handleThumbEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres,
                       const SlideDeckViewProps& props) {
     if (!pres || st->visibleSlides.empty()) return false;
     const Rect box = e.bounds;
+    const Point pos = e.layoutPos();
     const ThumbMetrics m = computeThumbMetrics(*pres, st->visibleSlides.size());
     const float maxScroll = std::max(0.f, m.contentH - box.h);
 
-    auto hitThumbPos = [&](Point winPos) -> int {
-        if (!box.contains(winPos)) return -1;
-        const float relY = (winPos.y - box.y) + st->thumbScrollY - kThumbPadY;
+    auto hitThumbPos = [&](Point pt) -> int {
+        if (!box.contains(pt)) return -1;
+        const float relY = (pt.y - box.y) + st->thumbScrollY - kThumbPadY;
         if (relY < 0.f) return -1;
         const int idx = static_cast<int>(relY / m.stride);
         if (idx < 0 || static_cast<size_t>(idx) >= st->visibleSlides.size()) return -1;
@@ -250,11 +251,11 @@ bool handleThumbEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres,
     }
     if (e.type == EventType::PointerDown && e.button == 0) {
         st->thumbVBar.computeVertical(box, 4.f, 4.f, st->thumbScrollY, m.contentH, box.h);
-        if (st->thumbVBar.beginPress(e.windowPos, true, box, st->thumbScrollY, maxScroll, true, box.h * 0.8f)) {
+        if (st->thumbVBar.beginPress(pos, true, box, st->thumbScrollY, maxScroll, true, box.h * 0.8f)) {
             st->dragTarget = st->thumbVBar.dragging ? DragTarget::ThumbVBar : DragTarget::None;
             return stopRedraw();
         }
-        const int hit = hitThumbPos(e.windowPos);
+        const int hit = hitThumbPos(pos);
         if (hit >= 0) {
             navigateToVisiblePos(pres, st, uiRev, props, static_cast<size_t>(hit));
             return stopEvent();
@@ -263,14 +264,14 @@ bool handleThumbEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres,
     }
     if (e.type == EventType::PointerMove) {
         if (st->dragTarget == DragTarget::ThumbVBar) {
-            if (st->thumbVBar.updateDrag(e.windowPos, true, std::max(1.f, box.h - 8.f), st->thumbScrollY, maxScroll)) {
+            if (st->thumbVBar.updateDrag(pos, true, std::max(1.f, box.h - 8.f), st->thumbScrollY, maxScroll)) {
                 requestRedraw();
             }
             return stopEvent();
         }
-        const bool barHov = st->thumbVBar.active() && st->thumbVBar.trackRect.contains(e.windowPos);
+        const bool barHov = st->thumbVBar.active() && st->thumbVBar.trackRect.contains(pos);
         const bool barChanged = st->thumbVBar.setHovered(barHov);
-        const int nextHov = barHov ? -1 : hitThumbPos(e.windowPos);
+        const int nextHov = barHov ? -1 : hitThumbPos(pos);
         const bool itemChanged = (nextHov != st->hoveredThumbPos);
         st->hoveredThumbPos = nextHov;
         if (Window* w = currentWindow()) {
@@ -280,7 +281,9 @@ bool handleThumbEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres,
         return false;
     }
     if (e.type == EventType::PointerUp && st->dragTarget == DragTarget::ThumbVBar) {
+        const bool canceled = (e.windowPos.x < -1e5f || e.windowPos.y < -1e5f);
         st->thumbVBar.setDragging(false);
+        st->thumbVBar.setHovered(!canceled && st->thumbVBar.active() && st->thumbVBar.trackRect.contains(pos));
         st->dragTarget = DragTarget::None;
         return stopRedraw();
     }
@@ -362,6 +365,8 @@ bool handleCanvasEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres
                        const SlideDeckViewProps& props) {
     if (!pres || st->visibleSlides.empty()) return false;
     const Rect box = e.bounds;
+    // 统一转到与 e.bounds 同坐标系的布局坐标，避免 DockSpace translate 祖先导致滚动条/框选/缩放锚点偏移
+    const Point pos = e.layoutPos();
     if (!box.empty()) st->lastCanvasViewport = box;
     const float scale = effectiveSlideScale(*pres, *st, box);
     const float contentW = ((pres->slideWidthDip > 1.f) ? pres->slideWidthDip : 960.f) * scale + kCanvasPad * 2.f;
@@ -372,7 +377,7 @@ bool handleCanvasEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres
     auto stopRedraw = [&]() -> bool { requestRedraw(); return stopEvent(); };
     auto beginPan = [&]() {
         st->dragTarget = DragTarget::PanCanvas;
-        st->panStartPos = e.windowPos;
+        st->panStartPos = pos;
         st->panStartScrollX = st->scrollX;
         st->panStartScrollY = st->scrollY;
     };
@@ -381,7 +386,7 @@ bool handleCanvasEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres
         case EventType::Wheel: {
             if (props.allowZoom && e.ctrl) {
                 const float cur = effectiveSlideScale(*pres, *st, box);
-                applyCanvasZoom(*pres, *st, cur * (e.wheel > 0.f ? 1.12f : 1.f / 1.12f), box, e.windowPos, uiRev);
+                applyCanvasZoom(*pres, *st, cur * (e.wheel > 0.f ? 1.12f : 1.f / 1.12f), box, pos, uiRev);
                 return stopEvent();
             }
             const float step = (platformOrNull() ? platformOrNull()->wheelStepDip() : 96.f) * 0.75f;
@@ -412,19 +417,19 @@ bool handleCanvasEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres
         case EventType::PointerDown: {
             if (e.button == 0) {
                 syncCanvasScrollBars(*st, box, contentW, contentH);
-                if (st->vBar.beginPress(e.windowPos, true, box, st->scrollY, maxScrollY, true, box.h * 0.8f)) {
+                if (st->vBar.beginPress(pos, true, box, st->scrollY, maxScrollY, true, box.h * 0.8f)) {
                     st->dragTarget = st->vBar.dragging ? DragTarget::CanvasVBar : DragTarget::None;
                     return stopRedraw();
                 }
-                if (st->hBar.beginPress(e.windowPos, false, box, st->scrollX, maxScrollX, true, box.w * 0.8f)) {
+                if (st->hBar.beginPress(pos, false, box, st->scrollX, maxScrollX, true, box.w * 0.8f)) {
                     st->dragTarget = st->hBar.dragging ? DragTarget::CanvasHBar : DragTarget::None;
                     return stopRedraw();
                 }
-                if (computeSlideWindowRect(*pres, *st, box).contains(e.windowPos)) {
+                if (computeSlideWindowRect(*pres, *st, box).contains(pos)) {
                     if (e.alt && (maxScrollX > 1.f || maxScrollY > 1.f)) {
                         beginPan();
                     } else {
-                        st->selStartSlide = st->selEndSlide = winToSlidePoint(*pres, *st, box, e.windowPos);
+                        st->selStartSlide = st->selEndSlide = winToSlidePoint(*pres, *st, box, pos);
                         st->hasSelection = false;
                         st->dragTarget = DragTarget::SelectBox;
                     }
@@ -445,25 +450,25 @@ bool handleCanvasEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres
         case EventType::PointerMove: {
             if (st->dragTarget == DragTarget::CanvasVBar) {
                 const float len = std::max(1.f, box.h - (maxScrollX > 1.f ? 18.f : 8.f));
-                if (st->vBar.updateDrag(e.windowPos, true, len, st->scrollY, maxScrollY)) requestRedraw();
+                if (st->vBar.updateDrag(pos, true, len, st->scrollY, maxScrollY)) requestRedraw();
                 return stopEvent();
             }
             if (st->dragTarget == DragTarget::CanvasHBar) {
                 const float len = std::max(1.f, box.w - (maxScrollY > 1.f ? 18.f : 8.f));
-                if (st->hBar.updateDrag(e.windowPos, false, len, st->scrollX, maxScrollX)) requestRedraw();
+                if (st->hBar.updateDrag(pos, false, len, st->scrollX, maxScrollX)) requestRedraw();
                 return stopEvent();
             }
             if (st->dragTarget == DragTarget::PanCanvas) {
-                st->scrollX = std::clamp(st->panStartScrollX - (e.windowPos.x - st->panStartPos.x), 0.f, maxScrollX);
-                st->scrollY = std::clamp(st->panStartScrollY - (e.windowPos.y - st->panStartPos.y), 0.f, maxScrollY);
+                st->scrollX = std::clamp(st->panStartScrollX - (pos.x - st->panStartPos.x), 0.f, maxScrollX);
+                st->scrollY = std::clamp(st->panStartScrollY - (pos.y - st->panStartPos.y), 0.f, maxScrollY);
                 return stopRedraw();
             }
             if (st->dragTarget == DragTarget::SelectBox) {
-                st->selEndSlide = winToSlidePoint(*pres, *st, box, e.windowPos);
+                st->selEndSlide = winToSlidePoint(*pres, *st, box, pos);
                 return stopRedraw();
             }
-            const bool vHov = st->vBar.active() && st->vBar.trackRect.contains(e.windowPos);
-            const bool hHov = !vHov && st->hBar.active() && st->hBar.trackRect.contains(e.windowPos);
+            const bool vHov = st->vBar.active() && st->vBar.trackRect.contains(pos);
+            const bool hHov = !vHov && st->hBar.active() && st->hBar.trackRect.contains(pos);
             const bool dirtyV = st->vBar.setHovered(vHov);
             const bool dirtyH = st->hBar.setHovered(hHov);
             if (Window* w = currentWindow()) w->setCursor((vHov || hHov) ? CursorShape::Hand : CursorShape::Arrow);
@@ -472,14 +477,19 @@ bool handleCanvasEvent(Event& e, const std::shared_ptr<pptx::Presentation>& pres
         }
         case EventType::PointerUp: {
             if (st->dragTarget == DragTarget::None) return false;
-            if (st->dragTarget == DragTarget::CanvasVBar) st->vBar.setDragging(false);
-            else if (st->dragTarget == DragTarget::CanvasHBar) st->hBar.setDragging(false);
-            else if (st->dragTarget == DragTarget::SelectBox) {
+            const bool canceled = (e.windowPos.x < -1e5f || e.windowPos.y < -1e5f);
+            if (st->dragTarget == DragTarget::CanvasVBar) {
+                st->vBar.setDragging(false);
+                st->vBar.setHovered(!canceled && st->vBar.active() && st->vBar.trackRect.contains(pos));
+            } else if (st->dragTarget == DragTarget::CanvasHBar) {
+                st->hBar.setDragging(false);
+                st->hBar.setHovered(!canceled && st->hBar.active() && st->hBar.trackRect.contains(pos));
+            } else if (st->dragTarget == DragTarget::SelectBox) {
                 // 窗口失焦时 input.cpp 会合成 {-1e6, -1e6} 的取消事件，直接取消选框而非钳制到 (0,0)
-                if (e.windowPos.x < -1e5f || e.windowPos.y < -1e5f) {
+                if (canceled) {
                     st->hasSelection = false;
                 } else {
-                    st->selEndSlide = winToSlidePoint(*pres, *st, box, e.windowPos);
+                    st->selEndSlide = winToSlidePoint(*pres, *st, box, pos);
                     const Rect sel = st->selectionSlideRect();
                     st->hasSelection = (sel.w >= 4.f || sel.h >= 4.f);
                 }

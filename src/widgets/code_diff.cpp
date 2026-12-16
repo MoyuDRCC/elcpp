@@ -903,10 +903,11 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
             }
             case EventType::PointerDown: {
                 if (e.button != 0) return false;
+                const Point pos = e.layoutPos();
                 // 顶栏 Hunk ↑ / ↓ 跳转按钮点击
                 auto hitRect = [&](const Rect& r) {
-                    return r.w > 0.f && e.windowPos.x >= r.x && e.windowPos.x <= r.right() &&
-                           e.windowPos.y >= r.y && e.windowPos.y <= r.bottom();
+                    return r.w > 0.f && pos.x >= r.x && pos.x <= r.right() &&
+                           pos.y >= r.y && pos.y <= r.bottom();
                 };
                 if (hitRect(st->prevHunkRect)) {
                     jumpToDiffHunk(*st, -1);
@@ -919,26 +920,26 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                     return true;
                 }
 
-                if (e.windowPos.y >= st->lastBodyRect.y && e.windowPos.y <= st->lastBodyRect.bottom()) {
+                if (pos.y >= st->lastBodyRect.y && pos.y <= st->lastBodyRect.bottom()) {
                     const float totalH = static_cast<float>(std::max<size_t>(1, st->displayRows.size())) *
                                              st->lastLineHeight +
                                          kDiffPadY * 2.f;
                     const float maxScrollY = std::max(0.f, totalH - st->lastBodyRect.h);
-                    if (st->vBar.beginPress(e.windowPos, true, st->lastBodyRect, st->scrollY, maxScrollY)) {
+                    if (st->vBar.beginPress(pos, true, st->lastBodyRect, st->scrollY, maxScrollY)) {
                         window().setCursor(CursorShape::Arrow);
                         requestRedraw();
                         e.stop();
                         return true;
                     }
                     const float maxScrollX = std::max(0.f, st->maxPaneTextW + 24.f - st->lastPaneCodeW);
-                    if (st->hBar.beginPress(e.windowPos, false, st->lastBodyRect, st->scrollX, maxScrollX)) {
+                    if (st->hBar.beginPress(pos, false, st->lastBodyRect, st->scrollX, maxScrollX)) {
                         window().setCursor(CursorShape::Arrow);
                         requestRedraw();
                         e.stop();
                         return true;
                     }
                     // 点击折叠未变更代码条展开（清理基于旧行索引的选区防止越界错位）
-                    const float relY = (e.windowPos.y - st->lastBodyRect.y - kDiffPadY) + st->scrollY;
+                    const float relY = (pos.y - st->lastBodyRect.y - kDiffPadY) + st->scrollY;
                     if (relY >= 0.f) {
                         const size_t idx = static_cast<size_t>(std::floor(relY / st->lastLineHeight));
                         if (idx < st->displayRows.size() &&
@@ -956,7 +957,7 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                     bool isRight = false;
                     size_t rowIdx = 0;
                     int wideIdx = 0;
-                    if (hitTestCell(e.windowPos, false, isRight, rowIdx, wideIdx)) {
+                    if (hitTestCell(pos, false, isRight, rowIdx, wideIdx)) {
                         st->selecting = true;
                         st->hasSelection = true;
                         st->selRightPane = isRight;
@@ -972,10 +973,11 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                 return false;
             }
             case EventType::PointerMove: {
+                const Point pos = e.layoutPos();
                 if (st->hBar.dragging) {
                     window().setCursor(CursorShape::Arrow);
                     const float maxScrollX = std::max(0.f, st->maxPaneTextW + 24.f - st->lastPaneCodeW);
-                    st->hBar.updateDrag(e.windowPos, false, std::max(1.f, st->lastBodyRect.w - 24.f), st->scrollX, maxScrollX);
+                    st->hBar.updateDrag(pos, false, std::max(1.f, st->lastBodyRect.w - 24.f), st->scrollX, maxScrollX);
                     requestRedraw();
                     e.stop();
                     return true;
@@ -986,7 +988,7 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                                              st->lastLineHeight +
                                          kDiffPadY * 2.f;
                     const float maxScroll = std::max(0.f, totalH - st->lastBodyRect.h);
-                    st->vBar.updateDrag(e.windowPos, true, std::max(1.f, st->lastBodyRect.h - 8.f), st->scrollY, maxScroll);
+                    st->vBar.updateDrag(pos, true, std::max(1.f, st->lastBodyRect.h - 8.f), st->scrollY, maxScroll);
                     requestRedraw();
                     e.stop();
                     return true;
@@ -995,7 +997,7 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                     bool isRight = st->selRightPane;
                     size_t rowIdx = st->selHeadRow;
                     int wideIdx = st->selHeadWide;
-                    if (hitTestCell(e.windowPos, true, isRight, rowIdx, wideIdx)) {
+                    if (hitTestCell(pos, true, isRight, rowIdx, wideIdx)) {
                         st->selHeadRow = rowIdx;
                         st->selHeadWide = wideIdx;
                         requestRedraw();
@@ -1004,8 +1006,8 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                     return true;
                 }
                 auto hitRect = [&](const Rect& r) {
-                    return r.w > 0.f && e.windowPos.x >= r.x && e.windowPos.x <= r.right() &&
-                           e.windowPos.y >= r.y && e.windowPos.y <= r.bottom();
+                    return r.w > 0.f && pos.x >= r.x && pos.x <= r.right() &&
+                           pos.y >= r.y && pos.y <= r.bottom();
                 };
                 const int nextBtn = hitRect(st->prevHunkRect) ? 1 : (hitRect(st->nextHunkRect) ? 2 : 0);
                 if (nextBtn != st->hoverHeaderBtn) {
@@ -1013,8 +1015,8 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                     window().setCursor(nextBtn != 0 ? CursorShape::Hand : CursorShape::Arrow);
                     requestRedraw();
                 }
-                const bool overVBar = st->vBar.active() && st->vBar.trackRect.contains(e.windowPos);
-                const bool overHBar = !overVBar && st->hBar.active() && st->hBar.trackRect.contains(e.windowPos);
+                const bool overVBar = st->vBar.active() && st->vBar.trackRect.contains(pos);
+                const bool overHBar = !overVBar && st->hBar.active() && st->hBar.trackRect.contains(pos);
                 if (st->vBar.setHovered(overVBar) || st->hBar.setHovered(overHBar)) {
                     requestRedraw();
                 }
@@ -1026,8 +1028,8 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                     }
                     return false;
                 }
-                if (nextBtn == 0 && e.windowPos.y >= st->lastBodyRect.y && e.windowPos.y <= st->lastBodyRect.bottom()) {
-                    const float relY = (e.windowPos.y - st->lastBodyRect.y - kDiffPadY) + st->scrollY;
+                if (nextBtn == 0 && pos.y >= st->lastBodyRect.y && pos.y <= st->lastBodyRect.bottom()) {
+                    const float relY = (pos.y - st->lastBodyRect.y - kDiffPadY) + st->scrollY;
                     const int row = relY >= 0.f ? static_cast<int>(std::floor(relY / st->lastLineHeight)) : -1;
                     const bool isGap = (row >= 0 && static_cast<size_t>(row) < st->displayRows.size() &&
                                         st->displayRows[static_cast<size_t>(row)].entryKind ==
@@ -1041,17 +1043,19 @@ void CodeDiffView(const CodeDiffProps& props, Modifier m) {
                 return false;
             }
             case EventType::PointerUp: {
+                const Point pos = e.layoutPos();
+                const bool canceled = (e.windowPos.x < -1e5f || e.windowPos.y < -1e5f);
                 const bool wasBarDrag = st->vBar.dragging || st->hBar.dragging;
                 st->vBar.setDragging(false);
                 st->hBar.setDragging(false);
                 if (wasBarDrag) {
-                    const bool overV = st->vBar.active() && st->vBar.trackRect.contains(e.windowPos);
-                    const bool overH = !overV && st->hBar.active() && st->hBar.trackRect.contains(e.windowPos);
+                    const bool overV = !canceled && st->vBar.active() && st->vBar.trackRect.contains(pos);
+                    const bool overH = !canceled && !overV && st->hBar.active() && st->hBar.trackRect.contains(pos);
                     st->vBar.setHovered(overV);
                     st->hBar.setHovered(overH);
                     window().setCursor((overV || overH) ? CursorShape::Arrow
-                                                        : (st->lastBodyRect.contains(e.windowPos) ? CursorShape::IBeam
-                                                                                                  : CursorShape::Arrow));
+                                                        : (!canceled && st->lastBodyRect.contains(pos) ? CursorShape::IBeam
+                                                                                                       : CursorShape::Arrow));
                     requestRedraw();
                 }
                 if (st->selecting) {

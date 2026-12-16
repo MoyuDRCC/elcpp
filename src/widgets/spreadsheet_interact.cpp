@@ -131,6 +131,8 @@ bool handleSheetEvent(Event& e,
 
     const float rhW = effectiveRowHeaderW(props.rowHeaderWidth, st->zoom);
     const float chH = effectiveColHeaderH(props.colHeaderHeight, st->zoom);
+    // 统一转到与 e.bounds 同坐标系的布局坐标，避免 DockSpace translate 祖先导致滚动条与网格命中偏移
+    const Point pos = e.layoutPos();
 
     if (e.type == EventType::Wheel) {
         if (props.allowZoom && e.ctrl && std::fabs(e.wheel) > 0.01f) {
@@ -165,14 +167,14 @@ bool handleSheetEvent(Event& e,
     if (e.type == EventType::PointerDown && e.button == 0) {
         // 0. 叠加滚动条热区命中（滑块拖拽或点击轨道快速定位，屏蔽穿透到下方单元格）
         const SheetScrollHosts sb = syncSheetScrollbars(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight);
-        if (st->vBar.beginPress(e.windowPos, true, sb.vHost, st->scrollY, sb.maxScrollY)) {
+        if (st->vBar.beginPress(pos, true, sb.vHost, st->scrollY, sb.maxScrollY)) {
             if (st->vBar.dragging) st->dragMode = DragMode::ScrollV;
             clampScroll(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight);
             requestRedraw();
             e.stop();
             return true;
         }
-        if (st->hBar.beginPress(e.windowPos, false, sb.hHost, st->scrollX, sb.maxScrollX)) {
+        if (st->hBar.beginPress(pos, false, sb.hHost, st->scrollX, sb.maxScrollX)) {
             if (st->hBar.dragging) st->dragMode = DragMode::ScrollH;
             clampScroll(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight);
             requestRedraw();
@@ -182,7 +184,7 @@ bool handleSheetEvent(Event& e,
 
         // 1. 表头分隔线拖拽调宽 / 双击自适应列宽
         if (props.allowResizeHeaders) {
-            if (const int rc = hitColResizeBorder(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, e.windowPos);
+            if (const int rc = hitColResizeBorder(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, pos);
                 rc >= 0) {
                 const double now = animationNowMs();
                 if (rc == st->lastResizeClickCol && (now - st->lastResizeClickMs) < 350.0) {
@@ -196,29 +198,29 @@ bool handleSheetEvent(Event& e,
                     st->lastResizeClickMs = now;
                     st->dragMode = DragMode::ResizeCol;
                     st->resizeIndex = rc;
-                    st->resizeStartWin = e.windowPos.x;
+                    st->resizeStartWin = pos.x;
                     st->resizeOrigSize = sh.colWidth(rc);
                 }
                 e.stop();
                 return true;
             }
-            if (const int rr = hitRowResizeBorder(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, e.windowPos);
+            if (const int rr = hitRowResizeBorder(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, pos);
                 rr >= 0) {
                 st->dragMode = DragMode::ResizeRow;
                 st->resizeIndex = rr;
-                st->resizeStartWin = e.windowPos.y;
+                st->resizeStartWin = pos.y;
                 st->resizeOrigSize = sh.rowHeight(rr);
                 e.stop();
                 return true;
             }
         }
 
-        const bool inCorner = (e.windowPos.x >= e.bounds.x && e.windowPos.x < e.bounds.x + rhW &&
-                               e.windowPos.y >= e.bounds.y && e.windowPos.y < e.bounds.y + chH);
-        const bool inColHdr = (e.windowPos.x >= e.bounds.x + rhW && e.windowPos.y >= e.bounds.y &&
-                               e.windowPos.y < e.bounds.y + chH);
-        const bool inRowHdr = (e.windowPos.x >= e.bounds.x && e.windowPos.x < e.bounds.x + rhW &&
-                               e.windowPos.y >= e.bounds.y + chH);
+        const bool inCorner = (pos.x >= e.bounds.x && pos.x < e.bounds.x + rhW &&
+                               pos.y >= e.bounds.y && pos.y < e.bounds.y + chH);
+        const bool inColHdr = (pos.x >= e.bounds.x + rhW && pos.y >= e.bounds.y &&
+                               pos.y < e.bounds.y + chH);
+        const bool inRowHdr = (pos.x >= e.bounds.x && pos.x < e.bounds.x + rhW &&
+                               pos.y >= e.bounds.y + chH);
 
         // 2. 左上全选角标（活动公式栏锚定首个可见单元格，不跳至表尾）
         if (inCorner && sh.rows > 0 && sh.cols > 0) {
@@ -234,7 +236,7 @@ bool handleSheetEvent(Event& e,
         }
         // 3. 列标题整列选择
         if (inColHdr) {
-            const int c = colAtWindowX(sh, *st, e.bounds, props.rowHeaderWidth, e.windowPos.x);
+            const int c = colAtWindowX(sh, *st, e.bounds, props.rowHeaderWidth, pos.x);
             if (c >= 0 && sh.rows > 0) {
                 st->anchorRow = findFirstVisibleRow(sh);
                 st->focusRow = sh.rows - 1;
@@ -250,7 +252,7 @@ bool handleSheetEvent(Event& e,
         }
         // 4. 行号整行选择
         if (inRowHdr) {
-            const int r = rowAtWindowY(sh, *st, e.bounds, props.colHeaderHeight, e.windowPos.y);
+            const int r = rowAtWindowY(sh, *st, e.bounds, props.colHeaderHeight, pos.y);
             if (r >= 0 && sh.cols > 0) {
                 st->anchorCol = findFirstVisibleCol(sh);
                 st->focusCol = sh.cols - 1;
@@ -266,7 +268,7 @@ bool handleSheetEvent(Event& e,
         }
         // 5. 数据区单元格选择
         int r = 0, c = 0;
-        if (hitGridCell(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, e.windowPos, &r, &c)) {
+        if (hitGridCell(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, pos, &r, &c)) {
             if (!e.shift) {
                 st->anchorRow = r;
                 st->anchorCol = c;
@@ -286,7 +288,9 @@ bool handleSheetEvent(Event& e,
         if (st->dragMode == DragMode::ScrollV) {
             const SheetScrollHosts sb = syncSheetScrollbars(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight);
             window().setCursor(CursorShape::Arrow);
-            if (st->vBar.updateDrag(e.windowPos, true, std::max(1.f, sb.vHost.h - 8.f), st->scrollY, sb.maxScrollY)) {
+            const float vTrackH =
+                std::max(1.f, sb.vHost.h - 4.f - (st->hBar.active() ? detail::kCodeScrollHot : 4.f));
+            if (st->vBar.updateDrag(pos, true, vTrackH, st->scrollY, sb.maxScrollY)) {
                 clampScroll(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight);
                 requestRedraw();
             }
@@ -298,7 +302,7 @@ bool handleSheetEvent(Event& e,
             window().setCursor(CursorShape::Arrow);
             const float hTrackW =
                 std::max(1.f, sb.hHost.w - 4.f - (st->vBar.active() ? detail::kCodeScrollHot : 4.f));
-            if (st->hBar.updateDrag(e.windowPos, false, hTrackW, st->scrollX, sb.maxScrollX)) {
+            if (st->hBar.updateDrag(pos, false, hTrackW, st->scrollX, sb.maxScrollX)) {
                 clampScroll(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight);
                 requestRedraw();
             }
@@ -306,8 +310,8 @@ bool handleSheetEvent(Event& e,
             return true;
         }
         if (st->dragMode == DragMode::ResizeCol && st->resizeIndex >= 0) {
-            if (std::fabs(e.windowPos.x - st->resizeStartWin) > 2.f) st->lastResizeClickCol = -1;
-            const float delta = (e.windowPos.x - st->resizeStartWin) / std::max(0.5f, st->zoom);
+            if (std::fabs(pos.x - st->resizeStartWin) > 2.f) st->lastResizeClickCol = -1;
+            const float delta = (pos.x - st->resizeStartWin) / std::max(0.5f, st->zoom);
             sh.setColWidth(st->resizeIndex, std::clamp(st->resizeOrigSize + delta, 24.f, 720.f), false);
             invalidateAutoWrapHeights(sh, *st);
             sh.ensureMetrics();
@@ -317,7 +321,7 @@ bool handleSheetEvent(Event& e,
             return true;
         }
         if (st->dragMode == DragMode::ResizeRow && st->resizeIndex >= 0) {
-            const float delta = (e.windowPos.y - st->resizeStartWin) / std::max(0.5f, st->zoom);
+            const float delta = (pos.y - st->resizeStartWin) / std::max(0.5f, st->zoom);
             sh.setRowHeight(st->resizeIndex, std::clamp(st->resizeOrigSize + delta, 14.f, 480.f), false);
             sh.customRowHeights.insert(st->resizeIndex);
             sh.ensureMetrics();
@@ -327,7 +331,7 @@ bool handleSheetEvent(Event& e,
             return true;
         }
         if (st->dragMode == DragMode::ColHeaders) {
-            const int c = colAtWindowX(sh, *st, e.bounds, props.rowHeaderWidth, e.windowPos.x, true);
+            const int c = colAtWindowX(sh, *st, e.bounds, props.rowHeaderWidth, pos.x, true);
             if (c >= 0 && c != st->focusCol) {
                 st->focusCol = c;
                 requestRedraw();
@@ -336,7 +340,7 @@ bool handleSheetEvent(Event& e,
             return true;
         }
         if (st->dragMode == DragMode::RowHeaders) {
-            const int r = rowAtWindowY(sh, *st, e.bounds, props.colHeaderHeight, e.windowPos.y, true);
+            const int r = rowAtWindowY(sh, *st, e.bounds, props.colHeaderHeight, pos.y, true);
             if (r >= 0 && r != st->focusRow) {
                 st->focusRow = r;
                 requestRedraw();
@@ -346,7 +350,7 @@ bool handleSheetEvent(Event& e,
         }
         if (st->dragMode == DragMode::Cells) {
             int r = 0, c = 0;
-            if (hitGridCell(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, e.windowPos, &r, &c, true)) {
+            if (hitGridCell(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, pos, &r, &c, true)) {
                 if (r != st->focusRow || c != st->focusCol) {
                     st->focusRow = r;
                     st->focusCol = c;
@@ -358,8 +362,8 @@ bool handleSheetEvent(Event& e,
         }
         // 悬停滚动条热区时触发 4px -> 8px 平滑展开并抑制表头缩放光标
         syncSheetScrollbars(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight);
-        const bool overV = st->vBar.active() && st->vBar.trackRect.contains(e.windowPos);
-        const bool overH = !overV && st->hBar.active() && st->hBar.trackRect.contains(e.windowPos);
+        const bool overV = st->vBar.active() && st->vBar.trackRect.contains(pos);
+        const bool overH = !overV && st->hBar.active() && st->hBar.trackRect.contains(pos);
         const bool hoverChanged = st->vBar.setHovered(overV) | st->hBar.setHovered(overH);
         if (hoverChanged) requestRedraw();
         if (overV || overH) {
@@ -367,9 +371,9 @@ bool handleSheetEvent(Event& e,
             return false;
         }
         if (props.allowResizeHeaders) {
-            if (hitColResizeBorder(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, e.windowPos) >= 0) {
+            if (hitColResizeBorder(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, pos) >= 0) {
                 window().setCursor(CursorShape::SizeWE);
-            } else if (hitRowResizeBorder(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, e.windowPos) >= 0) {
+            } else if (hitRowResizeBorder(sh, *st, e.bounds, props.rowHeaderWidth, props.colHeaderHeight, pos) >= 0) {
                 window().setCursor(CursorShape::SizeNS);
             } else {
                 window().setCursor(CursorShape::Arrow);
@@ -388,9 +392,10 @@ bool handleSheetEvent(Event& e,
         const DragMode finished = st->dragMode;
         st->dragMode = DragMode::None;
         st->resizeIndex = -1;
+        const bool canceled = (e.windowPos.x < -1e5f || e.windowPos.y < -1e5f);
         const bool barChanged = st->vBar.setDragging(false) | st->hBar.setDragging(false) |
-                                st->vBar.setHovered(st->vBar.active() && st->vBar.trackRect.contains(e.windowPos)) |
-                                st->hBar.setHovered(st->hBar.active() && st->hBar.trackRect.contains(e.windowPos));
+                                st->vBar.setHovered(!canceled && st->vBar.active() && st->vBar.trackRect.contains(pos)) |
+                                st->hBar.setHovered(!canceled && st->hBar.active() && st->hBar.trackRect.contains(pos));
         if (barChanged) requestRedraw();
         window().setCursor(CursorShape::Arrow);
         uiRev.set(uiRev.peek() + 1);

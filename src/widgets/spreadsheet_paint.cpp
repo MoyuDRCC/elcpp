@@ -191,7 +191,9 @@ SheetScrollHosts syncSheetScrollbars(const Sheet& sh, SheetViewState& st, const 
     out.vHost = Rect{ dataX + frozenPxW, dataY + frozenPxH,
                       std::max(0.f, dataW - frozenPxW), std::max(0.f, dataH - frozenPxH) };
     out.hHost = out.vHost;
-    st.vBar.computeVertical(out.vHost, 4.f, 4.f, st.scrollY, bodyH, scrollAreaH, 26.f);
+    const bool willNeedH = (scrollAreaW > 24.f && bodyW > scrollAreaW + 1.f);
+    st.vBar.computeVertical(out.vHost, 4.f, willNeedH ? detail::kCodeScrollHot : 4.f,
+                            st.scrollY, bodyH, scrollAreaH, 26.f);
     const float hRightInset = st.vBar.active() ? detail::kCodeScrollHot : 4.f;
     st.hBar.computeHorizontal(out.hHost, 4.f, hRightInset, st.vBar.active(),
                               st.scrollX, bodyW, scrollAreaW, 28.f);

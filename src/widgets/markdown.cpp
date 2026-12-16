@@ -732,7 +732,9 @@ void EmitRichParagraph(const std::vector<markdown::MdInline>& inlines, uint64_t 
         auto v = weakVis.lock();
         if (!v || !cache->flow.valid()) return false;
         const Point origin = alignedOriginOf(*v, cache->flow);
-        const Point local{ e.windowPos.x - origin.x, e.windowPos.y - origin.y };
+        // 统一转为与 v->content 同坐标系的布局坐标，避免 DockSpace translate 祖先导致链接与拖选偏移
+        const Point absPos = e.layoutPos();
+        const Point local{ absPos.x - origin.x, absPos.y - origin.y };
 
         // 按命中区域动态切换指针：链接/可点击标签用 Hand，实际文本用 IBeam，空白区回落默认 Arrow
         auto updateHoverAndCursor = [&](const markdown::InlineHitResult& hit) {
@@ -770,7 +772,7 @@ void EmitRichParagraph(const std::vector<markdown::MdInline>& inlines, uint64_t 
                         if (Window* win = currentWindow()) win->setCursor(CursorShape::IBeam);
                     }
                     int nextOrder = docOrder, nextIdx = 0;
-                    if (locateDocSelectionPoint(docCache->sel, e.windowPos, &nextOrder, &nextIdx)) {
+                    if (locateDocSelectionPoint(docCache->sel, absPos, &nextOrder, &nextIdx)) {
                         if (nextOrder != docCache->sel.toOrder || nextIdx != docCache->sel.toIdx) {
                             docCache->sel.toOrder = nextOrder;
                             docCache->sel.toIdx = nextIdx;

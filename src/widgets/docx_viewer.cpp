@@ -82,6 +82,8 @@ bool handleDocCanvasEvent(Event& e,
                           const DocumentViewProps& props) {
     if (!doc || !st) return false;
     const Rect box = e.bounds;
+    // 统一使用与 e.bounds 同坐标系的布局坐标，避免 DockSpace translate 祖先导致滚动条/选区/链接偏移
+    const Point pos = e.layoutPos();
     if (!box.empty()) {
         st->lastViewport = box;
         ensureDocLayout(*doc, *st, box.w);
@@ -132,7 +134,7 @@ bool handleDocCanvasEvent(Event& e,
         float maxY = 0.f;
         syncDocScrollbars(*st, box, &maxX, &maxY);
 
-        if (st->vBar.beginPress(e.windowPos, true, box, st->scrollY, maxY, true, box.h * 0.85f)) {
+        if (st->vBar.beginPress(pos, true, box, st->scrollY, maxY, true, box.h * 0.85f)) {
             st->dragMode = st->vBar.dragging ? DragMode::ScrollV : DragMode::None;
             clampDocScroll(*st, box);
             syncOutlineHighlight();
@@ -140,7 +142,7 @@ bool handleDocCanvasEvent(Event& e,
             e.stop();
             return true;
         }
-        if (st->hBar.beginPress(e.windowPos, false, box, st->scrollX, maxX, true, box.w * 0.85f)) {
+        if (st->hBar.beginPress(pos, false, box, st->scrollX, maxX, true, box.w * 0.85f)) {
             st->dragMode = st->hBar.dragging ? DragMode::ScrollH : DragMode::None;
             clampDocScroll(*st, box);
             requestRedraw();
@@ -149,9 +151,9 @@ bool handleDocCanvasEvent(Event& e,
         }
 
         st->dragMode = DragMode::SelectText;
-        st->pressWinPos = e.windowPos;
+        st->pressWinPos = pos;
         st->pointerMoved = false;
-        const DocPos hit = hitTestDocPoint(*doc, *st, box, e.windowPos);
+        const DocPos hit = hitTestDocPoint(*doc, *st, box, pos);
         st->selAnchor = hit;
         st->selFocus = hit;
         requestRedraw();
@@ -165,7 +167,8 @@ bool handleDocCanvasEvent(Event& e,
         syncDocScrollbars(*st, box, &maxX, &maxY);
 
         if (st->dragMode == DragMode::ScrollV) {
-            if (st->vBar.updateDrag(e.windowPos, true, std::max(1.f, box.h - 8.f), st->scrollY, maxY)) {
+            const float vTrack = std::max(1.f, box.h - 4.f - (st->hBar.active() ? detail::kCodeScrollHot : 4.f));
+            if (st->vBar.updateDrag(pos, true, vTrack, st->scrollY, maxY)) {
                 clampDocScroll(*st, box);
                 syncOutlineHighlight();
                 requestRedraw();
@@ -175,7 +178,7 @@ bool handleDocCanvasEvent(Event& e,
         }
         if (st->dragMode == DragMode::ScrollH) {
             const float hTrack = std::max(1.f, box.w - 4.f - (st->vBar.active() ? detail::kCodeScrollHot : 4.f));
-            if (st->hBar.updateDrag(e.windowPos, false, hTrack, st->scrollX, maxX)) {
+            if (st->hBar.updateDrag(pos, false, hTrack, st->scrollX, maxX)) {
                 clampDocScroll(*st, box);
                 requestRedraw();
             }
@@ -184,18 +187,18 @@ bool handleDocCanvasEvent(Event& e,
         }
         if (st->dragMode == DragMode::SelectText) {
             if (!st->pointerMoved &&
-                std::hypot(e.windowPos.x - st->pressWinPos.x, e.windowPos.y - st->pressWinPos.y) >= 3.f) {
+                std::hypot(pos.x - st->pressWinPos.x, pos.y - st->pressWinPos.y) >= 3.f) {
                 st->pointerMoved = true;
             }
-            st->selFocus = hitTestDocPoint(*doc, *st, box, e.windowPos);
+            st->selFocus = hitTestDocPoint(*doc, *st, box, pos);
             applyCursor(*st, CursorShape::IBeam);
             requestRedraw();
             e.stop();
             return true;
         }
 
-        const bool onV = st->vBar.active() && st->vBar.trackRect.contains(e.windowPos);
-        const bool onH = !onV && st->hBar.active() && st->hBar.trackRect.contains(e.windowPos);
+        const bool onV = st->vBar.active() && st->vBar.trackRect.contains(pos);
+        const bool onH = !onV && st->hBar.active() && st->hBar.trackRect.contains(pos);
         const bool vChanged = st->vBar.setHovered(onV);
         const bool hChanged = st->hBar.setHovered(onH);
         if (vChanged || hChanged) requestRedraw();
@@ -207,22 +210,25 @@ bool handleDocCanvasEvent(Event& e,
         }
 
         std::wstring url;
-        if (hitTestDocLink(*doc, *st, box, e.windowPos, &url)) {
+        if (hitTestDocLink(*doc, *st, box, pos, &url)) {
             st->hoveredLink = std::move(url);
             applyCursor(*st, CursorShape::Hand);
         } else {
             st->hoveredLink.clear();
             const float cardX = pageOriginX(*st, box);
-            const bool insidePage = (e.windowPos.x >= cardX && e.windowPos.x <= cardX + st->metrics.pageWidth);
+            const bool insidePage = (pos.x >= cardX && pos.x <= cardX + st->metrics.pageWidth);
             applyCursor(*st, insidePage ? CursorShape::IBeam : CursorShape::Arrow);
         }
         return false;
     }
 
     if (e.type == EventType::PointerUp && e.button == 0) {
+        const bool canceled = (e.windowPos.x < -1e5f || e.windowPos.y < -1e5f);
         if (st->dragMode == DragMode::ScrollV || st->dragMode == DragMode::ScrollH) {
             st->vBar.setDragging(false);
             st->hBar.setDragging(false);
+            st->vBar.setHovered(!canceled && st->vBar.active() && st->vBar.trackRect.contains(pos));
+            st->hBar.setHovered(!canceled && st->hBar.active() && st->hBar.trackRect.contains(pos));
             st->dragMode = DragMode::None;
             requestRedraw();
             e.stop();
@@ -231,14 +237,14 @@ bool handleDocCanvasEvent(Event& e,
         if (st->dragMode == DragMode::SelectText) {
             st->dragMode = DragMode::None;
             // 窗口失焦触发的合成 PointerUp（极小负坐标）仅取消拖拽，不清空选区也不误触发链接点击
-            if (e.windowPos.x < -1e5f || e.windowPos.y < -1e5f) {
+            if (canceled) {
                 e.stop();
                 return true;
             }
             if (!st->pointerMoved) {
                 st->clearSelection();
                 std::wstring url;
-                if (hitTestDocLink(*doc, *st, box, e.windowPos, &url) && !url.empty()) {
+                if (hitTestDocLink(*doc, *st, box, pos, &url) && !url.empty()) {
                     // 优先处理文档内部 #bookmark 书签跳转
                     if (url.size() > 1u && url[0] == L'#') {
                         const std::wstring target = url.substr(1u);

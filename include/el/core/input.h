@@ -44,6 +44,10 @@ struct Event {
     bool insideBounds() const {
         return pos.x >= 0.f && pos.y >= 0.f && pos.x < bounds.w && pos.y < bounds.h;
     }
+    // 将已逆变换的局部坐标还原为与 bounds / VisualBase::bounds 同坐标系的布局坐标（兼容 DockSpace 等 translate/scale 祖先）
+    Point layoutPos() const noexcept {
+        return Point{ bounds.x + pos.x, bounds.y + pos.y };
+    }
     // 统一读取 Char 事件的完整字符文本（支持单码元 ch 与 Windows 合并后的 UTF-16 代理对 text）
     std::wstring_view charText(wchar_t& scratch) const {
         if (text != nullptr && textLength > 0) {

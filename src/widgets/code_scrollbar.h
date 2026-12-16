@@ -23,6 +23,8 @@ struct CodeScrollBarAxis {
     double lastStepMs = 0.0; // 上次动画步进时间戳；收敛后归零，零空闲消耗
     Rect trackRect{};        // 14px 交互热区（用于悬停光标判定与点击/拖拽）
     Rect thumbRect{};        // 当前可视滑块矩形
+    float trackStart = 0.f;  // 有效滚动轨道起点（含 inset）
+    float trackSpan = 0.f;   // 有效滚动轨道长度（扣除首尾 inset 与角位预留）
     float dragAnchor = 0.f;
     float dragStartScroll = 0.f;
 
@@ -91,6 +93,8 @@ struct CodeScrollBarAxis {
     void resetGeometry() {
         trackRect = Rect{};
         thumbRect = Rect{};
+        trackStart = 0.f;
+        trackSpan = 0.f;
     }
 
     // 计算纵向滚动条热区与当前滑块（右外沿锚定 host.right() - margin，加粗时向左展开零抖动）
@@ -106,7 +110,11 @@ struct CodeScrollBarAxis {
             resetGeometry();
             return Rect{};
         }
-        trackRect = Rect{ host.right() - kCodeScrollHot, host.y, kCodeScrollHot, host.h };
+        const bool reserveBottomCorner = (insetBottom >= kCodeScrollHot - 0.5f);
+        const float hotH = std::max(0.f, host.h - (reserveBottomCorner ? kCodeScrollHot : 0.f));
+        trackRect = Rect{ host.right() - kCodeScrollHot, host.y, kCodeScrollHot, hotH };
+        trackStart = trackY;
+        trackSpan = trackH;
         const float ratio = std::clamp(viewH / contentH, 0.08f, 1.f);
         const float thumbH = std::min(trackH, std::max(minThumb, trackH * ratio));
         const float maxScroll = contentH - viewH;
@@ -133,6 +141,8 @@ struct CodeScrollBarAxis {
         }
         const float hotW = std::max(0.f, host.w - (reserveCorner ? kCodeScrollHot : 0.f));
         trackRect = Rect{ host.x, host.bottom() - kCodeScrollHot, hotW, kCodeScrollHot };
+        trackStart = trackX;
+        trackSpan = trackW;
         const float ratio = std::clamp(viewW / contentW, 0.1f, 1.f);
         const float thumbW = std::min(trackW, std::max(minThumb, trackW * ratio));
         const float maxScroll = contentW - viewW;
@@ -152,14 +162,15 @@ struct CodeScrollBarAxis {
         if (animating) requestPaintFrame();
     }
 
-    // 统一处理按下：命中滑块进入拖拽，命中轨道空白直接定位/跳转
-    bool beginPress(Point winPos, bool vertical, const Rect& host, float& scroll, float maxScroll,
+    // 统一处理按下（pos 须与 host/trackRect 同属节点布局坐标系 e.layoutPos()）：命中滑块进入拖拽，命中轨道空白直接定位/跳转
+    bool beginPress(Point pos, bool vertical, const Rect& host, float& scroll, float maxScroll,
                     bool pageJumpOnTrack = false, float pageStep = 0.f) {
-        if (!active() || !trackRect.contains(winPos) || maxScroll <= 0.f) return false;
+        if (!active() || !trackRect.contains(pos) || maxScroll <= 0.f) return false;
         hovered = true;
-        const float axis = vertical ? winPos.y : winPos.x;
+        const float axis = vertical ? pos.y : pos.x;
         const float thumbStart = vertical ? thumbRect.y : thumbRect.x;
         const float thumbEnd = vertical ? thumbRect.bottom() : thumbRect.right();
+        const float thumbLen = vertical ? thumbRect.h : thumbRect.w;
         if (axis >= thumbStart && axis <= thumbEnd) {
             dragging = true;
             dragAnchor = axis;
@@ -168,20 +179,22 @@ struct CodeScrollBarAxis {
             const float dir = axis < thumbStart ? -1.f : 1.f;
             scroll = std::clamp(scroll + dir * pageStep, 0.f, maxScroll);
         } else {
-            const float origin = vertical ? host.y : host.x;
-            const float extent = std::max(1.f, vertical ? host.h : host.w);
-            const float ratio = std::clamp((axis - origin) / extent, 0.f, 1.f);
+            const float origin = (trackSpan > 0.f) ? trackStart : (vertical ? host.y : host.x);
+            const float span = (trackSpan > 0.f) ? trackSpan : std::max(1.f, vertical ? host.h : host.w);
+            const float avail = std::max(1.f, span - thumbLen);
+            const float ratio = std::clamp((axis - origin - thumbLen * 0.5f) / avail, 0.f, 1.f);
             scroll = ratio * maxScroll;
         }
         return true;
     }
 
     // 统一处理拖拽：按轨道净行程 1:1 映射滚动位移
-    bool updateDrag(Point winPos, bool vertical, float trackLen, float& scroll, float maxScroll) const {
+    bool updateDrag(Point pos, bool vertical, float trackLen, float& scroll, float maxScroll) const {
         if (!dragging || maxScroll <= 0.f) return false;
         const float thumbLen = vertical ? thumbRect.h : thumbRect.w;
-        const float avail = std::max(1.f, trackLen - thumbLen);
-        const float delta = (vertical ? winPos.y : winPos.x) - dragAnchor;
+        const float effectiveSpan = (trackSpan > 0.f) ? trackSpan : trackLen;
+        const float avail = std::max(1.f, effectiveSpan - thumbLen);
+        const float delta = (vertical ? pos.y : pos.x) - dragAnchor;
         scroll = std::clamp(dragStartScroll + delta * (maxScroll / avail), 0.f, maxScroll);
         return true;
     }

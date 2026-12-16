@@ -1,6 +1,7 @@
 // PdfViewer 声明式组件实现：后台单工作线程异步光栅 + WindowPostToken(RedrawOnly) + 文本拖选 Ctrl+C。
 #include "el/widgets/pdf_viewer.h"
 
+#include "code_scrollbar.h"
 #include "el/core/theme.h"
 #include "el/core/tokens.h"
 #include "el/gfx/image.h"
@@ -188,6 +189,23 @@ struct PdfViewerState : std::enable_shared_from_this<PdfViewerState> {
     Point selStartDoc{};
     Point selEndDoc{};
     bool hasSelection = false;
+    detail::CodeScrollBarAxis vBar;
+    detail::CodeScrollBarAxis hBar;
+
+    void syncScrollBars(const Rect& box, float* outMaxX = nullptr, float* outMaxY = nullptr) {
+        ensurePageMetrics();
+        const float dipScale = kPtToDip * zoom;
+        const float totalH = totalHeight();
+        const float totalW = maxPageWidthPt * dipScale + kPagePad * 2.f;
+        const float maxX = std::max(0.f, totalW - box.w);
+        const float maxY = std::max(0.f, totalH - box.h);
+        if (outMaxX) *outMaxX = maxX;
+        if (outMaxY) *outMaxY = maxY;
+        const bool willNeedH = (box.w > 24.f && totalW > box.w + 1.f);
+        vBar.computeVertical(box, 4.f, willNeedH ? detail::kCodeScrollHot : 4.f, scrollY, totalH, box.h, 28.f);
+        const float hRightInset = vBar.active() ? detail::kCodeScrollHot : 4.f;
+        hBar.computeHorizontal(box, 4.f, hRightInset, vBar.active(), scrollX, totalW, box.w, 28.f);
+    }
 
     // UI 线程持有的纹理缓存与独立文本缓存（缩放不丢弃文本 Span）
     std::unordered_map<int, CachedPage> cache;
@@ -279,6 +297,12 @@ struct PdfViewerState : std::enable_shared_from_this<PdfViewerState> {
         lastVisiblePage = -1;
         hasSelection = false;
         selecting = false;
+        vBar.resetGeometry();
+        vBar.setHovered(false);
+        vBar.setDragging(false);
+        hBar.resetGeometry();
+        hBar.setHovered(false);
+        hBar.setDragging(false);
         pointerInRevealZone = false;
         controlsHovered = false;
         menuOpen = false;
@@ -436,6 +460,12 @@ struct PdfViewerState : std::enable_shared_from_this<PdfViewerState> {
         zoom = next;
         hasSelection = false;
         selecting = false;
+        vBar.resetGeometry();
+        vBar.setHovered(false);
+        vBar.setDragging(false);
+        hBar.resetGeometry();
+        hBar.setHovered(false);
+        hBar.setDragging(false);
         invalidatePages(false);
         ensurePageMetrics();
         scrollY = pageTopY(anchorPage) + relPt * (zoom * kPtToDip);
@@ -768,22 +798,14 @@ void drawPdfCanvas(const void* raw, Canvas& c) {
         c.strokeRoundRectDashed(selWin, Corners(2.f), Tok::color(Tk::kColorPrimary), 1.f, 4.f, 3.f);
     }
 
-    // 纵向滚动条
-    const float totalH = st.totalHeight();
-    if (totalH > box.h + 1.f) {
-        const float th = std::max(28.f, box.h * (box.h / totalH));
-        const float ty = box.y + (st.scrollY / std::max(1.f, totalH - box.h)) * (box.h - th);
-        c.fillRoundRect(Rect{ box.right() - 8.f, ty, 5.f, th }, 2.5f,
-                        Tok::color(Tk::kColorTextSecondary).withAlpha(0.32f));
-    }
-    // 横向滚动条（放大后超出视口宽度时显示）
-    const float totalW = st.maxPageWidthPt * dipScale + kPagePad * 2.f;
-    if (totalW > box.w + 1.f) {
-        const float tw = std::max(28.f, box.w * (box.w / totalW));
-        const float tx = box.x + (st.scrollX / std::max(1.f, totalW - box.w)) * (box.w - tw);
-        c.fillRoundRect(Rect{ tx, box.bottom() - 8.f, tw, 5.f }, 2.5f,
-                        Tok::color(Tk::kColorTextSecondary).withAlpha(0.32f));
-    }
+    // 交互式叠加滚动条（与 Word / Excel / PPT / CodeEditor 统一 4px 透明细条 -> 8px 悬停加粗）
+    const double animNow = animationNowMs();
+    const bool vAnim = st.vBar.advance(animNow);
+    const bool hAnim = st.hBar.advance(animNow);
+    const Color barBase = dark ? Color(0xFFE2E8F0u) : Color(0xFF334155u);
+    st.syncScrollBars(box);
+    st.vBar.paint(c, barBase, true, vAnim);
+    st.hBar.paint(c, barBase, false, hAnim);
     c.popClip();
 }
 
@@ -936,6 +958,7 @@ void PdfViewer(const PdfViewerProps& props, Modifier m) {
                 spec.onEvent = [st, bumpUi, floating = props.floatingZoomControls, onZoom = props.onZoomChange,
                                 onPage = props.onPageChange](Event& e) -> bool {
                     if (!st->doc) return false;
+                    const Point pos = e.layoutPos();
                     auto syncVisiblePage = [&](const Rect& vp) {
                         const int nextPage = st->computeVisibleCurrentPage(vp);
                         if (nextPage != st->currentPage) {
@@ -945,6 +968,31 @@ void PdfViewer(const PdfViewerProps& props, Modifier m) {
                         }
                     };
                     if (e.type == EventType::PointerMove) {
+                        if (st->vBar.dragging) {
+                            float maxX = 0.f, maxY = 0.f;
+                            st->syncScrollBars(e.bounds, &maxX, &maxY);
+                            if (Window* w = currentWindow()) w->setCursor(CursorShape::Arrow);
+                            const float vTrack = std::max(1.f, e.bounds.h - 4.f - (st->hBar.active() ? detail::kCodeScrollHot : 4.f));
+                            if (st->vBar.updateDrag(pos, true, vTrack, st->scrollY, maxY)) {
+                                st->clampScroll(e.bounds);
+                                syncVisiblePage(e.bounds);
+                                requestRedraw();
+                            }
+                            e.stop();
+                            return true;
+                        }
+                        if (st->hBar.dragging) {
+                            float maxX = 0.f, maxY = 0.f;
+                            st->syncScrollBars(e.bounds, &maxX, &maxY);
+                            if (Window* w = currentWindow()) w->setCursor(CursorShape::Arrow);
+                            const float hTrack = std::max(1.f, e.bounds.w - 4.f - (st->vBar.active() ? detail::kCodeScrollHot : 4.f));
+                            if (st->hBar.updateDrag(pos, false, hTrack, st->scrollX, maxX)) {
+                                st->clampScroll(e.bounds);
+                                requestRedraw();
+                            }
+                            e.stop();
+                            return true;
+                        }
                         if (floating && !st->selecting) {
                             const bool inZone = (e.pos.y >= e.bounds.h - kRevealZoneHeight);
                             if (inZone) {
@@ -961,9 +1009,19 @@ void PdfViewer(const PdfViewerProps& props, Modifier m) {
                             e.stop();
                             return true;
                         }
+                        st->syncScrollBars(e.bounds);
+                        const bool overV = st->vBar.active() && st->vBar.trackRect.contains(pos);
+                        const bool overH = !overV && st->hBar.active() && st->hBar.trackRect.contains(pos);
+                        if (st->vBar.setHovered(overV) | st->hBar.setHovered(overH)) requestRedraw();
+                        if (Window* w = currentWindow()) {
+                            w->setCursor((overV || overH) ? CursorShape::Arrow : CursorShape::IBeam);
+                        }
                         return false;
                     }
                     if (e.type == EventType::PointerLeave) {
+                        if (!st->vBar.dragging && !st->hBar.dragging) {
+                            if (st->vBar.setHovered(false) | st->hBar.setHovered(false)) requestRedraw();
+                        }
                         if (floating && st->pointerInRevealZone) {
                             st->pointerInRevealZone = false;
                             st->scheduleControlsHide(kControlsHideDelaySec, bumpUi);
@@ -1004,6 +1062,23 @@ void PdfViewer(const PdfViewerProps& props, Modifier m) {
                         return true;
                     }
                     if (e.type == EventType::PointerDown && e.button == 0) {
+                        float maxX = 0.f, maxY = 0.f;
+                        st->syncScrollBars(e.bounds, &maxX, &maxY);
+                        if (st->vBar.beginPress(pos, true, e.bounds, st->scrollY, maxY, true, e.bounds.h * 0.85f)) {
+                            st->clampScroll(e.bounds);
+                            syncVisiblePage(e.bounds);
+                            if (Window* w = currentWindow()) w->setCursor(CursorShape::Arrow);
+                            requestRedraw();
+                            e.stop();
+                            return true;
+                        }
+                        if (st->hBar.beginPress(pos, false, e.bounds, st->scrollX, maxX, true, e.bounds.w * 0.85f)) {
+                            st->clampScroll(e.bounds);
+                            if (Window* w = currentWindow()) w->setCursor(CursorShape::Arrow);
+                            requestRedraw();
+                            e.stop();
+                            return true;
+                        }
                         st->selecting = true;
                         st->hasSelection = true;
                         st->selStartDoc = { e.pos.x + st->scrollX, e.pos.y + st->scrollY };
@@ -1012,15 +1087,32 @@ void PdfViewer(const PdfViewerProps& props, Modifier m) {
                         e.stop();
                         return true;
                     }
-                    if (e.type == EventType::PointerUp && e.button == 0 && st->selecting) {
-                        st->selecting = false;
-                        if (std::hypot(st->selEndDoc.x - st->selStartDoc.x, st->selEndDoc.y - st->selStartDoc.y) <
-                            3.f) {
-                            st->hasSelection = false;
+                    if (e.type == EventType::PointerUp && e.button == 0) {
+                        const bool canceled = (e.windowPos.x < -1e5f || e.windowPos.y < -1e5f);
+                        if (st->vBar.dragging || st->hBar.dragging) {
+                            st->vBar.setDragging(false);
+                            st->hBar.setDragging(false);
+                            const bool overV = !canceled && st->vBar.active() && st->vBar.trackRect.contains(pos);
+                            const bool overH = !canceled && !overV && st->hBar.active() && st->hBar.trackRect.contains(pos);
+                            st->vBar.setHovered(overV);
+                            st->hBar.setHovered(overH);
+                            if (Window* w = currentWindow()) {
+                                w->setCursor((overV || overH) ? CursorShape::Arrow : CursorShape::IBeam);
+                            }
+                            requestRedraw();
+                            e.stop();
+                            return true;
                         }
-                        requestRedraw();
-                        e.stop();
-                        return true;
+                        if (st->selecting) {
+                            st->selecting = false;
+                            if (canceled || std::hypot(st->selEndDoc.x - st->selStartDoc.x,
+                                                       st->selEndDoc.y - st->selStartDoc.y) < 3.f) {
+                                st->hasSelection = false;
+                            }
+                            requestRedraw();
+                            e.stop();
+                            return true;
+                        }
                     }
                     if (e.type == EventType::KeyDown) {
                         if (e.ctrl && (e.vk == 'C' || e.vk == 'c')) {

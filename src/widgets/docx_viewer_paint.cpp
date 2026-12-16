@@ -366,7 +366,9 @@ void syncDocScrollbars(DocViewState& st, const Rect& box, float* outMaxX, float*
     const float maxY = std::max(0.f, st.metrics.totalHeight - box.h);
     if (outMaxX) *outMaxX = maxX;
     if (outMaxY) *outMaxY = maxY;
-    st.vBar.computeVertical(box, 4.f, 4.f, st.scrollY, st.metrics.totalHeight, box.h, 28.f);
+    const bool willNeedH = (box.w > 24.f && st.metrics.totalWidth > box.w + 1.f);
+    st.vBar.computeVertical(box, 4.f, willNeedH ? detail::kCodeScrollHot : 4.f,
+                            st.scrollY, st.metrics.totalHeight, box.h, 28.f);
     const float hRightInset = st.vBar.active() ? detail::kCodeScrollHot : 4.f;
     st.hBar.computeHorizontal(box, 4.f, hRightInset, st.vBar.active(),
                               st.scrollX, st.metrics.totalWidth, box.w, 28.f);

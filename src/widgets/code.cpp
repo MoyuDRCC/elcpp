@@ -717,7 +717,8 @@ EventFn makeCodeHandler(State<CodeViewState> st, std::weak_ptr<CodeBlockVisual> 
             vis->showCopy && (vis->headerHeight > 0.f || (vis->state & kHover) != 0 || s.copied);
         const Rect copyRect = copyVisible ? copyButtonRectOf(*vis) : Rect{};
         const Rect colRect = collapseRectOf(*vis);
-        const Point winPos = e.windowPos;
+        // 使用与 v.bounds 同坐标系的布局坐标，避免 DockSpace translate 祖先导致代码块滚动条与按钮偏移
+        const Point winPos = e.layoutPos();
 
         auto hitActionIndex = [&](Point p) -> int {
             for (size_t i = 0; i < vis->actions.size(); ++i) {
