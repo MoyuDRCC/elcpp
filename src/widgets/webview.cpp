@@ -1,6 +1,7 @@
 // NativeWebView 声明式组件实现：原生 WebView2 宿主绑定、控制器联动、可编辑工具栏、滚动裁剪与帧末 Airspace 避让。
 #include "el/widgets/webview.h"
 
+#include "el/core/animation.h"
 #include "el/core/theme.h"
 #include "el/core/tokens.h"
 #include "el/gfx/image.h"
@@ -415,6 +416,19 @@ struct WebViewHolder : std::enable_shared_from_this<WebViewHolder> {
     float lastDpiScale = 1.f;
     uint32_t paddingClickToken = 0;
     ImageHandle snapshotHandle{};
+    // 虚拟视口切换平滑缩放过渡态（零 compose，绘制期临界阻尼弹簧步进 + 帧末 DComp 同帧锁相）
+    bool hasStageState = false;
+    bool stageAnimating = false;
+    WebViewVirtualViewport lastAnimViewport{};
+    Rect animStageRel{};          // 相对控件局部坐标 (r.x, r.y) 的当前舞台矩形
+    float velStageX = 0.f;
+    float velStageY = 0.f;
+    float velStageW = 0.f;
+    float velStageH = 0.f;
+    float animEmulatedT = 0.f;    // 0 = 满铺自适应，1 = 居中虚拟舞台（平滑淡入阴影与圆角）
+    float velEmulatedT = 0.f;
+    double lastStageAnimMs = 0.0;
+    WebViewStageLayout activeStageWindow{};
 
     std::function<void(const std::wstring&)> onUrlChanged;
     std::function<void(const std::wstring&)> onTitleChanged;
@@ -472,7 +486,10 @@ struct WebViewHolder : std::enable_shared_from_this<WebViewHolder> {
         }
 
         if (canShow) {
+            h->setStageOverride(stageAnimating ? &activeStageWindow : nullptr);
             h->setBounds(lastWindowBounds, lastWindowClip, lastDpiScale);
+        } else {
+            h->setStageOverride(nullptr);
         }
         h->setVisible(canShow && h->available() && !occluded);
     }
@@ -490,7 +507,22 @@ struct WebViewHolder : std::enable_shared_from_this<WebViewHolder> {
 struct WebViewVisual : VisualBase {
     std::shared_ptr<WebViewHolder> holder;
     float cornerRadius = 0.f;
+    bool hasToolbar = false;
 };
+
+struct WebViewToolbarVisual : VisualBase {
+    Color bg;
+    Color border;
+    float topRadius = 0.f;
+};
+
+void drawWebViewToolbarBg(const void* raw, Canvas& c) {
+    const auto& v = *static_cast<const WebViewToolbarVisual*>(raw);
+    if (v.bounds.empty()) return;
+    const Corners radii{ v.topRadius, v.topRadius, 0.f, 0.f };
+    c.fillRoundRect(v.bounds, radii, v.bg);
+    c.strokeRoundRect(v.bounds, radii, v.border, 1.f);
+}
 
 void drawWebViewSurface(const void* raw, Canvas& c) {
     const auto& v = *static_cast<const WebViewVisual*>(raw);
@@ -510,17 +542,120 @@ void drawWebViewSurface(const void* raw, Canvas& c) {
     if (r.empty()) return;
     // 无 Airspace 合成宿主：仅当 WebView 可见时在预乘 UI 层按圆角精准挖洞透出底层活网页，其余区域保持实底 ClearType
     if (h.visibleProp && host->available() && host->isCompositionMode()) {
-        const WebViewStageLayout st = computeWebViewStageLayout(r, host->virtualViewport());
-        if (st.emulated) {
-            // 虚拟视口居中舞台：绘制柔和阴影与 1px 边框，仅在居中舞台矩形内挖洞透出 GPU 缩放后的活网页
-            const float rad = std::max(0.f, v.cornerRadius);
-            const Color shadowCol = Theme::current().dark() ? Color(0x52000000u) : Color(0x1E0F172Au);
-            c.drawShadow(st.stageDip, rad, 14.f, 0.f, 4.f, shadowCol, true);
-            c.punchHole(st.stageDip, Corners(rad), 1.f);
-            c.strokeRoundRect(st.stageDip, rad, Tok::color(Tk::kColorBorderBase), 1.f);
+        const WebViewVirtualViewport vp = host->virtualViewport();
+        const WebViewStageLayout targetSt = computeWebViewStageLayout(r, vp);
+        const Rect targetRel{ targetSt.stageDip.x - r.x, targetSt.stageDip.y - r.y,
+                              targetSt.stageDip.w, targetSt.stageDip.h };
+        const float targetEmulatedT = targetSt.emulated ? 1.f : 0.f;
+
+        if (!h.hasStageState) {
+            h.hasStageState = true;
+            h.lastAnimViewport = vp;
+            h.animStageRel = targetRel;
+            h.animEmulatedT = targetEmulatedT;
+            h.stageAnimating = false;
+            h.lastStageAnimMs = 0.0;
+        } else if (vp != h.lastAnimViewport) {
+            h.lastAnimViewport = vp;
+            if (isReducedMotion()) {
+                h.animStageRel = targetRel;
+                h.animEmulatedT = targetEmulatedT;
+                h.velStageX = h.velStageY = h.velStageW = h.velStageH = h.velEmulatedT = 0.f;
+                h.stageAnimating = false;
+                h.lastStageAnimMs = 0.0;
+            } else {
+                h.stageAnimating = true;
+                h.lastStageAnimMs = 0.0;
+            }
+        }
+
+        if (h.stageAnimating) {
+            const double nowMs = animationNowMs();
+            const float dtSec = (h.lastStageAnimMs > 0.0
+                                     ? static_cast<float>(std::clamp(nowMs - h.lastStageAnimMs, 1.0, 48.0))
+                                     : 16.f) / 1000.f;
+            h.lastStageAnimMs = nowMs;
+            const SpringSpec geomSpec = SpringSpec::fromResponse(0.24f, 1.0f, 0.35f, 12.f);
+            const SpringSpec fadeSpec = SpringSpec::fromResponse(0.24f, 1.0f, 0.005f, 0.05f);
+            auto stepF = [&](float& val, float& vel, float target, const SpringSpec& sp) -> bool {
+                SpringState st{ val, vel };
+                const bool moving = st.step(target, sp, dtSec);
+                val = st.value;
+                vel = moving ? st.velocity : 0.f;
+                return moving;
+            };
+            bool moving = false;
+            moving |= stepF(h.animStageRel.x, h.velStageX, targetRel.x, geomSpec);
+            moving |= stepF(h.animStageRel.y, h.velStageY, targetRel.y, geomSpec);
+            moving |= stepF(h.animStageRel.w, h.velStageW, targetRel.w, geomSpec);
+            moving |= stepF(h.animStageRel.h, h.velStageH, targetRel.h, geomSpec);
+            moving |= stepF(h.animEmulatedT, h.velEmulatedT, targetEmulatedT, fadeSpec);
+            h.animStageRel.w = std::clamp(h.animStageRel.w, 2.f, std::max(2.f, r.w));
+            h.animStageRel.h = std::clamp(h.animStageRel.h, 2.f, std::max(2.f, r.h));
+            h.animStageRel.x = std::clamp(h.animStageRel.x, 0.f, std::max(0.f, r.w - h.animStageRel.w));
+            h.animStageRel.y = std::clamp(h.animStageRel.y, 0.f, std::max(0.f, r.h - h.animStageRel.h));
+            h.animEmulatedT = std::clamp(h.animEmulatedT, 0.f, 1.f);
+            h.stageAnimating = moving;
+            // 过渡期走整窗重绘以确保帧末 nativeSurfaces_（syncAtFrameEnd）每帧锁相提交 DComp 变换
+            if (moving) requestRedraw();
+            else h.lastStageAnimMs = 0.0;
+        } else {
+            h.animStageRel = targetRel;
+            h.animEmulatedT = targetEmulatedT;
+        }
+
+        const Rect curStage{ r.x + h.animStageRel.x, r.y + h.animStageRel.y, h.animStageRel.w, h.animStageRel.h };
+        const float logicalW = vp.active() ? static_cast<float>(vp.width) : std::max(1.f, r.w);
+        const float logicalH = vp.active() ? static_cast<float>(vp.height) : std::max(1.f, r.h);
+        // 过渡期按当前舞台宽度等比缩放（fit-width），保证网页横向内容完整不裁切、缩放观感自然；
+        // 当宽屏展开瞬间高度存在临时富余时，以主题页面底色承托并仅在活网页覆盖区挖洞，杜绝透明露底
+        const float curScale = h.stageAnimating
+                                   ? std::max(0.05f, curStage.w / logicalW)
+                                   : targetSt.displayScale;
+        const float coveredH = h.stageAnimating
+                                   ? std::clamp(logicalH * curScale, 2.f, curStage.h)
+                                   : curStage.h;
+        const bool hasBottomSlack = (curStage.h - coveredH) > 0.5f;
+        const Rect coveredRect{ curStage.x, curStage.y, curStage.w, coveredH };
+        h.activeStageWindow = WebViewStageLayout{
+            mapPaintRectToWindow(coveredRect),
+            curScale,
+            targetSt.emulated || h.animEmulatedT > 0.01f,
+        };
+
+        const float rad = std::max(0.f, v.cornerRadius);
+        const Corners outerRadii = v.hasToolbar ? Corners{ 0.f, 0.f, rad, rad } : Corners(rad);
+        if (h.animEmulatedT > 0.01f || hasBottomSlack) {
+            // 虚拟视口居中舞台：绘制柔和底板、过渡阴影与边框，仅在活网页覆盖矩形内挖洞透出 GPU 缩放后的活网页
+            if (h.animEmulatedT > 0.01f) {
+                const Color stageBg = (Theme::current().dark() ? Color(0xFF0C0F17u) : Color(0xFFEEF2F7u))
+                                          .withAlpha(h.animEmulatedT);
+                c.fillRoundRect(r, outerRadii, stageBg);
+                c.strokeRoundRect(r, outerRadii, Tok::color(Tk::kColorBorderLight).withAlpha(h.animEmulatedT), 1.f);
+            }
+            const float topRad = v.hasToolbar ? (rad * h.animEmulatedT) : rad;
+            const Corners stageRadii{ topRad, topRad, rad, rad };
+            if (h.animEmulatedT > 0.01f) {
+                const Color shadowCol = (Theme::current().dark() ? Color(0x52000000u) : Color(0x1E0F172Au))
+                                            .withAlpha((Theme::current().dark() ? 0.32f : 0.12f) * h.animEmulatedT);
+                c.drawShadow(curStage, rad, 14.f, 0.f, 4.f, shadowCol, true);
+            }
+            if (hasBottomSlack) {
+                c.fillRoundRect(curStage, stageRadii, Tok::color(Tk::kColorBgPage));
+                c.punchHole(coveredRect, Corners{ topRad, topRad, 0.f, 0.f }, 1.f);
+            } else {
+                c.punchHole(curStage, stageRadii, 1.f);
+            }
+            c.strokeRoundRect(curStage, stageRadii,
+                              h.animEmulatedT > 0.01f ? Tok::color(Tk::kColorBorderBase)
+                                                      : Tok::color(Tk::kColorBorderLight),
+                              1.f);
             return;
         }
-        c.punchHole(r, Corners(v.cornerRadius), 1.f);
+        c.punchHole(curStage, outerRadii, 1.f);
+        if (rad > 0.f) {
+            c.strokeRoundRect(curStage, outerRadii, Tok::color(Tk::kColorBorderLight), 1.f);
+        }
         return;
     }
 
@@ -562,11 +697,13 @@ WebViewCallbacks makeHolderViewCallbacks(const std::shared_ptr<WebViewHolder>& h
             winTok,
             [weak, uiRev, addressDraft, addressFocused, u] {
                 if (auto hp = weak.lock()) {
-                    hp->displayUrl = u;
+                    // 内联 HTML 导航会触发 WebView2 内部 data:text/html;base64 URL，地址栏统一收敛为可读标识
+                    const std::wstring shownUrl = (u.rfind(L"data:text/html", 0) == 0) ? L"about:srcdoc" : u;
+                    hp->displayUrl = shownUrl;
                     hp->lastError.clear();
                     if (hp->boundController) hp->boundController->updateMetadata(&u, nullptr);
                     if (addressDraft.valid() && (!addressFocused.valid() || !addressFocused.peek())) {
-                        addressDraft.set(u);
+                        addressDraft.set(shownUrl);
                     }
                     if (uiRev.valid()) uiRev.set(uiRev.peek() + 1);
                     if (hp->onUrlChanged) hp->onUrlChanged(u);
@@ -701,7 +838,11 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
     holder->visibleProp = props.visible;
     holder->airspaceAutoHide = props.airspaceAutoHide;
     holder->scrollToContainer = props.scrollToContainer;
-    holder->cornerRadius = std::max(0.f, props.cornerRadius);
+    float effectiveRadius = std::max(0.f, props.cornerRadius);
+    if (effectiveRadius <= 0.f && (m.set & kModRadius) != 0 && m.corner > 0.f) {
+        effectiveRadius = m.corner;
+    }
+    holder->cornerRadius = effectiveRadius;
 
     if (holder->boundController != props.controller) {
         if (holder->boundController) {
@@ -737,7 +878,10 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
     if (host) {
         if (!props.visible) host->setVisible(false);
         host->setDevToolsEnabled(props.devTools);
-        host->setCornerRadius(holder->cornerRadius);
+        host->setDefaultBackgroundColor(Tok::color(Tk::kColorBgPage));
+        // 带顶栏且非虚拟舞台模式时，顶边紧贴工具栏应保持直角，底边圆角由顶层预乘 punchHole 精准抗锯齿裁剪
+        const float clipRadius = (props.showToolbar && !props.virtualViewport.active()) ? 0.f : holder->cornerRadius;
+        host->setCornerRadius(clipRadius);
         if (std::fabs(props.zoomFactor - holder->lastPropZoom) > 1e-3) {
             holder->lastPropZoom = props.zoomFactor;
             host->setZoomFactor(props.zoomFactor);
@@ -759,10 +903,8 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
                 holder->lastPropHtml.assign(props.html);
                 holder->contentSource = ContentSource::Html;
                 holder->lastError.clear();
-                if (!props.url.empty() && holder->displayUrl.empty()) {
-                    holder->displayUrl.assign(props.url);
-                    if (!addressFocused.peek()) addressDraft.set(holder->displayUrl);
-                }
+                holder->displayUrl = !props.url.empty() ? std::wstring(props.url) : L"about:srcdoc";
+                if (!addressFocused.peek()) addressDraft.set(holder->displayUrl);
                 host->setHtml(holder->lastPropHtml);
             }
         } else if (!props.url.empty()) {
@@ -780,6 +922,9 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
     }
 
     Modifier rootMod = std::move(m);
+    // 外层 Column 剥离 radius，避免 clipContent + radius 触发 D2D PushLayer 离屏层吞掉 punchHole 透明挖洞
+    rootMod.set &= ~kModRadius;
+    rootMod.corner = 0.f;
     rootMod.clipContent();
 
     Column(std::move(rootMod), [&] {
@@ -788,11 +933,21 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
             const bool canFwd = host && host->canGoForward();
             const bool loading = host && host->isLoading();
 
-            Row(Mod().fixedHeight(38.f).padding(Edges{ 8.f, 0.f, 8.f, 0.f })
-                     .background(Theme::current().dark() ? Color(0xFF151822u) : Color(0xFFF6F8FCu))
-                     .border(Tok::color(Tk::kColorBorderLight), 1.f)
-                     .alignItems(Align::Center).gapSize(6.f),
-                [&] {
+            auto tbVis = std::make_shared<WebViewToolbarVisual>();
+            tbVis->bg = Theme::current().dark() ? Color(0xFF151822u) : Color(0xFFF6F8FCu);
+            tbVis->border = Tok::color(Tk::kColorBorderLight);
+            tbVis->topRadius = holder->cornerRadius;
+
+            EmitSpec tbSpec;
+            tbSpec.kind = ComponentKind::Box;
+            tbSpec.layout = LayoutKind::Row;
+            tbSpec.visual = tbVis;
+            tbSpec.draw = drawWebViewToolbarBg;
+
+            Emit(tbSpec,
+                 Mod().fixedHeight(40.f).padding(Edges{ 8.f, 0.f, 8.f, 0.f })
+                      .alignItems(Align::Center).gapSize(6.f),
+                 [&] {
                     Button(ButtonProps{
                         .label = L"←",
                         .type = ButtonType::Text,
@@ -875,6 +1030,7 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
         auto vis = std::make_shared<WebViewVisual>();
         vis->holder = holder;
         vis->cornerRadius = holder->cornerRadius;
+        vis->hasToolbar = props.showToolbar;
 
         EmitSpec spec;
         spec.kind = ComponentKind::WebView;
@@ -889,6 +1045,13 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
             const Rect bounds = holder->lastWindowBounds;
             const float scale = holder->lastDpiScale;
             if (e.type == EventType::PointerDown) {
+                const WebViewStageLayout st = computeWebViewStageLayout(bounds, h->virtualViewport());
+                if (st.emulated && !st.stageDip.contains(e.windowPos)) {
+                    ++holder->paddingClickToken;
+                    return false;
+                }
+                // 先以 PROGRAMMATIC 方式移入宿主焦点（避免 REASON_NEXT 模拟 Tab 跳焦），再派发鼠标按下让网页命中实际点击目标
+                h->setFocusFromHost(true, false, true);
                 InputEvent ie{};
                 ie.type = InputType::PointerDown;
                 ie.pos = e.windowPos;
@@ -896,11 +1059,7 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
                 ie.ctrl = e.ctrl;
                 ie.shift = e.shift;
                 ie.alt = e.alt;
-                if (!h->forwardPointerEvent(ie, bounds, scale)) {
-                    ++holder->paddingClickToken;
-                    return false;
-                }
-                h->setFocusFromHost(true, false);
+                if (!h->forwardPointerEvent(ie, bounds, scale)) return false;
                 e.stop();
                 return true;
             }
@@ -943,14 +1102,14 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
                 // 点击舞台外留白区不把焦点移入网页；若鼠标恰好停在留白区时按 Tab 聚焦则延迟一拍确认无紧随留白点击后正常移入
                 const WebViewStageLayout st = computeWebViewStageLayout(bounds, h->virtualViewport());
                 if (!st.emulated || st.stageDip.contains(e.windowPos) || !bounds.contains(e.windowPos)) {
-                    h->setFocusFromHost(true, false);
+                    h->setFocusFromHost(true, false, true);
                 } else {
                     const uint32_t tok = holder->paddingClickToken;
                     postDelayed(0.0, [weak = holder->weak_from_this(), tok] {
                         auto p = weak.lock();
                         if (!p || p->paddingClickToken != tok) return;
                         if (WebViewHost* live = p->activeHost(); live && live->available() && live->isCompositionMode()) {
-                            live->setFocusFromHost(true, false);
+                            live->setFocusFromHost(true, false, true);
                         }
                     });
                 }
@@ -958,7 +1117,7 @@ void NativeWebView(const NativeWebViewProps& props, Modifier m) {
             }
             return false;
         };
-        Emit(spec, Mod().growWeight(1.f).fillMaxWidth().clipContent().radius(holder->cornerRadius));
+        Emit(spec, Mod().growWeight(1.f).fillMaxWidth());
     });
 }
 

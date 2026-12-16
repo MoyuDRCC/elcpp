@@ -600,167 +600,266 @@ void demoSvgAndInteractiveImage() {
 }
 
 // ============================================================
-// 8. 其它 — NativeWebView 完整交互、JS 双向通信、缩放、焦点与 Airspace 避让
+// 8. 其它 — NativeWebView 交互沙箱、GPU 虚拟视口、双向通信与无 Airspace 合成
 // ============================================================
 
-const std::wstring& demoWebViewHtml() {
-    static const std::wstring kHtml =
-        L"<!doctype html><html lang='zh-CN'><head><meta charset='utf-8'/>"
-        L"<title>elcpp NativeWebView 交互演示</title>"
-        L"<style>"
-        L"body{margin:0;padding:16px 20px;font-family:'Segoe UI','Microsoft YaHei',sans-serif;"
-        L"background:#f8fafc;color:#1e293b;line-height:1.6;}"
-        L".card{background:#fff;border:1px solid #e2e8f0;border-radius:10px;padding:14px 16px;margin-bottom:12px;}"
-        L"h3{margin:0 0 6px;font-size:16px;color:#0f172a;}"
-        L"p{margin:0 0 10px;font-size:13px;color:#475569;}"
+std::wstring buildWebViewSandboxHtml(bool dark) {
+    const wchar_t* themeAttr = dark ? L"dark" : L"light";
+    return std::wstring(
+        L"<!doctype html><html lang='zh-CN' data-theme='") + themeAttr + L"'><head><meta charset='utf-8'/>"
+        L"<title>elcpp NativeWebView 交互沙箱</title><style>"
+        L":root{color-scheme:light;--bg:#f4f7fb;--card:#ffffff;--card2:#f1f5f9;--bd:#e2e8f0;--fg:#0f172a;--sub:#475569;--acc:#2563eb;--acc2:#1d4ed8;}"
+        L"html[data-theme='dark']{color-scheme:dark;--bg:#0e121b;--card:#151b28;--card2:#1b2334;--bd:#263147;--fg:#e2e8f0;--sub:#94a3b8;--acc:#3b82f6;--acc2:#2563eb;}"
+        L"*{box-sizing:border-box;}"
+        L"body{margin:0;padding:18px 20px 28px;font-family:'Segoe UI','Microsoft YaHei',sans-serif;background:var(--bg);color:var(--fg);line-height:1.55;}"
+        L".hero{display:flex;justify-content:space-between;align-items:center;gap:12px;flex-wrap:wrap;margin-bottom:14px;}"
+        L".title{font-size:16px;font-weight:700;margin:0;display:flex;align-items:center;gap:8px;}"
+        L".dot{width:8px;height:8px;border-radius:50%;background:#10b981;box-shadow:0 0 0 3px rgba(16,185,129,.22);}"
+        L".meta{font-family:Consolas,monospace;font-size:12px;color:var(--sub);background:var(--card);border:1px solid var(--bd);padding:4px 10px;border-radius:999px;}"
+        L".stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:14px;}"
+        L".stat{background:var(--card);border:1px solid var(--bd);border-radius:10px;padding:10px 12px;}"
+        L".stat .k{font-size:11px;color:var(--sub);margin-bottom:2px;}"
+        L".stat .v{font-size:18px;font-weight:700;font-family:Consolas,monospace;color:var(--acc);}"
+        L".card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px 16px;margin-bottom:12px;}"
+        L".card h4{margin:0 0 6px;font-size:13.5px;}"
+        L".desc{margin:0 0 12px;font-size:12.5px;color:var(--sub);}"
         L".row{display:flex;gap:8px;align-items:center;flex-wrap:wrap;}"
-        L"button,select{padding:6px 12px;border-radius:6px;border:1px solid #cbd5e1;background:#fff;"
-        L"color:#0f172a;font-size:13px;cursor:pointer;}"
-        L"button.primary{background:#2563eb;color:#fff;border-color:#2563eb;}"
-        L"button.primary:hover{background:#1d4ed8;}"
-        L"#log{margin-top:10px;padding:8px 10px;border-radius:6px;background:#f1f5f9;"
-        L"font-family:Consolas,monospace;font-size:12px;color:#334155;min-height:22px;}"
+        L"button,select,input{padding:6px 12px;border-radius:7px;border:1px solid var(--bd);background:var(--card2);color:var(--fg);font-size:12.5px;outline:none;}"
+        L"button{cursor:pointer;font-weight:500;transition:opacity .15s,transform .1s;}"
+        L"button:active{transform:scale(.98);}"
+        L"button.primary{background:var(--acc);border-color:var(--acc);color:#fff;}"
+        L"button.primary:hover{background:var(--acc2);}"
+        L".swatch{width:20px;height:20px;border-radius:50%;padding:0;border:2px solid transparent;}"
+        L".swatch.on{border-color:var(--fg);}"
+        L".log{margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--card2);border:1px solid var(--bd);font-family:Consolas,monospace;font-size:12px;color:var(--sub);max-height:110px;overflow:auto;}"
+        L".log div{padding:2px 0;border-bottom:1px dashed rgba(148,163,184,.18);}"
+        L".log div:last-child{border-bottom:none;}"
+        L".pill{display:inline-block;padding:1px 6px;border-radius:4px;font-size:11px;margin-right:6px;background:rgba(59,130,246,.16);color:var(--acc);}"
+        L".scroll-zone{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:10px;}"
+        L".mini{background:var(--card2);border:1px solid var(--bd);border-radius:9px;padding:10px 12px;font-size:12px;color:var(--sub);}"
+        L".mini b{display:block;color:var(--fg);margin-bottom:3px;}"
         L"</style></head><body>"
-        L"<div class='card'><h3>NativeWebView 双向通信与原生控件验证</h3>"
-        L"<p>支持可编辑地址栏、滚动裁剪、父窗移动同步、焦点回收、evalJs 返回值与 Airspace 快照避让。</p>"
+        L"<div class='hero'><h3 class='title'><span class='dot'></span>NativeWebView 实时交互沙箱</h3>"
+        L"<span class='meta' id='vp'>--</span></div>"
+        L"<div class='stats'>"
+        L"<div class='stat'><div class='k'>JS → C++ 发送</div><div class='v' id='tx'>0</div></div>"
+        L"<div class='stat'><div class='k'>C++ → JS 接收</div><div class='v' id='rx'>0</div></div>"
+        L"<div class='stat'><div class='k'>当前强调色</div><div class='v' id='accentName'>Blue</div></div>"
+        L"</div>"
+        L"<div class='card'><h4>双向消息与原生控件验证</h4>"
+        L"<p class='desc'>点击按钮通过 window.chrome.webview.postMessage 与 C++ 实时通信，同时验证原生 &lt;select&gt; 弹层定位与 Tab 焦点穿梭。</p>"
         L"<div class='row'>"
-        L"<button class='primary' id='sendBtn'>向 C++ 发送 WebMessage</button>"
-        L"<select id='sel'><option>原生下拉选项 A（拖动父窗验证跟随）</option>"
-        L"<option>原生下拉选项 B</option><option>原生下拉选项 C</option></select>"
-        L"</div><div id='log'>等待来自宿主的消息…</div></div>"
+        L"<button class='primary' id='sendBtn'>向 C++ 发送消息</button>"
+        L"<select id='sel'><option>方案 A · DComp 无 Airspace 合成</option><option>方案 B · GPU 虚拟视口缩放</option><option>方案 C · 焦点与快捷键协同</option></select>"
+        L"<button class='swatch on' data-c='#3b82f6' data-n='Blue' style='background:#3b82f6' title='蓝色'></button>"
+        L"<button class='swatch' data-c='#10b981' data-n='Emerald' style='background:#10b981' title='翠绿'></button>"
+        L"<button class='swatch' data-c='#8b5cf6' data-n='Violet' style='background:#8b5cf6' title='紫罗兰'></button>"
+        L"<button class='swatch' data-c='#f59e0b' data-n='Amber' style='background:#f59e0b' title='琥珀'></button>"
+        L"</div><div class='log' id='log'><div><span class='pill'>READY</span>已就绪，点击上方按钮或从 C++ 控制栏发送消息…</div></div></div>"
+        L"<div class='card'><h4>内部滚轮与滚动穿透测试区</h4>"
+        L"<p class='desc'>向下滚动本页以验证滚轮在网页内部平滑滚动；开启上方「滚轮穿透」后滚轮将直接驱动外层页面。</p>"
+        L"<div class='scroll-zone'>"
+        L"<div class='mini'><b>零 Airspace 叠层</b>上方开启「半透明叠层」或「模态弹窗」，原生 UI 直接合成于活网页之上。</div>"
+        L"<div class='mini'><b>GPU 虚拟视口</b>切换「平板 768 / 手机 390」观察上方视口读数与响应式栅格实时重排。</div>"
+        L"<div class='mini'><b>双端焦点协同</b>按 Tab 可在网页输入框与下方 C++ 焦点穿梭框之间无缝切换。</div>"
+        L"</div></div>"
         L"<script>"
-        L"let n=0;"
-        L"const log=document.getElementById('log');"
-        L"document.getElementById('sendBtn').onclick=()=>{"
-        L"  n++;const payload={type:'web-ping',count:n,selected:document.getElementById('sel').value};"
-        L"  if(window.chrome&&window.chrome.webview){window.chrome.webview.postMessage(payload);}"
-        L"  log.textContent='已发送到 C++: '+JSON.stringify(payload);"
-        L"};"
-        L"if(window.chrome&&window.chrome.webview){"
-        L"  window.chrome.webview.addEventListener('message',e=>{"
-        L"    log.textContent='收到 C++ 消息: '+JSON.stringify(e.data);"
-        L"  });"
-        L"}"
+        L"let tx=0,rx=0;const log=document.getElementById('log');"
+        L"function appendLog(tag,text){const d=document.createElement('div');d.innerHTML='<span class=\"pill\">'+tag+'</span>'+text;log.prepend(d);while(log.children.length>12)log.lastChild.remove();}"
+        L"function syncVp(){document.getElementById('vp').textContent=window.innerWidth+'×'+window.innerHeight+' · DPR '+window.devicePixelRatio.toFixed(2);}"
+        L"window.addEventListener('resize',syncVp);syncVp();"
+        L"window.__setElcppTheme=(isDark)=>{document.documentElement.setAttribute('data-theme',isDark?'dark':'light');};"
+        L"function send(payload){tx++;document.getElementById('tx').textContent=tx;"
+        L"if(window.chrome&&window.chrome.webview){window.chrome.webview.postMessage(payload);}"
+        L"appendLog('JS→C++',JSON.stringify(payload));}"
+        L"document.getElementById('sendBtn').onclick=()=>send({type:'web-ping',seq:tx+1,option:document.getElementById('sel').value,vp:window.innerWidth+'x'+window.innerHeight});"
+        L"document.querySelectorAll('.swatch').forEach(b=>b.onclick=()=>{"
+        L"document.querySelectorAll('.swatch').forEach(x=>x.classList.remove('on'));b.classList.add('on');"
+        L"document.documentElement.style.setProperty('--acc',b.dataset.c);document.documentElement.style.setProperty('--acc2',b.dataset.c);"
+        L"document.getElementById('accentName').textContent=b.dataset.n;send({type:'accent',color:b.dataset.n});});"
+        L"if(window.chrome&&window.chrome.webview){window.chrome.webview.addEventListener('message',e=>{"
+        L"rx++;document.getElementById('rx').textContent=rx;appendLog('C++→JS',typeof e.data==='string'?e.data:JSON.stringify(e.data));});}"
         L"</script></body></html>";
-    return kHtml;
+}
+
+std::wstring buildWebViewResponsiveHtml(bool dark) {
+    const wchar_t* themeAttr = dark ? L"dark" : L"light";
+    return std::wstring(
+        L"<!doctype html><html lang='zh-CN' data-theme='") + themeAttr + L"'><head><meta charset='utf-8'/>"
+        L"<title>响应式设备预览看板</title><style>"
+        L":root{color-scheme:light;--bg:#f8fafc;--card:#fff;--bd:#e2e8f0;--fg:#0f172a;--sub:#64748b;--acc:#2563eb;}"
+        L"html[data-theme='dark']{color-scheme:dark;--bg:#0d111a;--card:#141a26;--bd:#232e43;--fg:#e2e8f0;--sub:#94a3b8;--acc:#38bdf8;}"
+        L"*{box-sizing:border-box;}body{margin:0;padding:18px;font-family:'Segoe UI','Microsoft YaHei',sans-serif;background:var(--bg);color:var(--fg);}"
+        L".bar{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:14px;}"
+        L".badge{padding:4px 10px;border-radius:999px;font-size:12px;font-weight:600;background:rgba(56,189,248,.16);color:var(--acc);}"
+        L".grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:14px;}"
+        L"@media(max-width:780px){.grid{grid-template-columns:repeat(2,minmax(0,1fr));}}"
+        L"@media(max-width:480px){.grid{grid-template-columns:1fr;}}"
+        L".kpi{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;}"
+        L".kpi .l{font-size:12px;color:var(--sub);}.kpi .n{font-size:22px;font-weight:700;margin-top:4px;font-family:Consolas,monospace;}"
+        L".chart{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:14px;}"
+        L"svg{width:100%;height:130px;display:block;}"
+        L"</style></head><body>"
+        L"<div class='bar'><div><strong style='font-size:16px;'>GPU 虚拟视口响应式看板</strong>"
+        L"<div style='font-size:12px;color:var(--sub);'>切换「自适应 / 平板 768 / 手机 390」实时触发 CSS Media Query</div></div>"
+        L"<span class='badge' id='bp'>Desktop</span></div>"
+        L"<div class='grid'>"
+        L"<div class='kpi'><div class='l'>首屏合成帧率</div><div class='n' style='color:#10b981'>120 FPS</div></div>"
+        L"<div class='kpi'><div class='l'>逻辑 CSS 视口</div><div class='n' id='sz'>--</div></div>"
+        L"<div class='kpi'><div class='l'>合成模式</div><div class='n' style='color:var(--acc)'>DComp</div></div>"
+        L"</div>"
+        L"<div class='chart'><div style='font-size:12.5px;color:var(--sub);margin-bottom:8px;'>实时矢量趋势（WebView2 硬件光栅）</div>"
+        L"<svg viewBox='0 0 400 110' preserveAspectRatio='none'>"
+        L"<defs><linearGradient id='g' x1='0' y1='0' x2='0' y2='1'><stop offset='0%' stop-color='#38bdf8' stop-opacity='.38'/><stop offset='100%' stop-color='#38bdf8' stop-opacity='0'/></linearGradient></defs>"
+        L"<path d='M0,88 C45,82 70,54 115,60 C165,66 195,28 245,34 C295,40 330,18 400,14 L400,110 L0,110 Z' fill='url(#g)'/>"
+        L"<path d='M0,88 C45,82 70,54 115,60 C165,66 195,28 245,34 C295,40 330,18 400,14' fill='none' stroke='#38bdf8' stroke-width='3' stroke-linecap='round'/>"
+        L"</svg></div>"
+        L"<script>"
+        L"window.__setElcppTheme=(d)=>document.documentElement.setAttribute('data-theme',d?'dark':'light');"
+        L"function upd(){const w=window.innerWidth,h=window.innerHeight;document.getElementById('sz').textContent=w+'×'+h;"
+        L"document.getElementById('bp').textContent=w<=480?'Mobile (<=480px)':(w<=780?'Tablet (<=780px)':'Desktop (>780px)');}"
+        L"window.addEventListener('resize',upd);upd();"
+        L"</script></body></html>";
 }
 
 void demoNativeWebView() {
+    const bool isDark = Theme::current().dark();
     auto ctrl = UseMemo<std::shared_ptr<WebViewController>>(1, [] { return WebViewController::create(); });
-    auto modalOpen = UseState<bool>(false);
-    auto overlayCardOpen = UseState<bool>(false);
+    auto pagePreset = UseState<int>(0);      // 0: 交互沙箱 / 1: 响应式看板 / 2: example.com
+    auto viewportPreset = UseState<int>(0);  // 0: 自适应 / 1: 平板 768x1024 / 2: 手机 390x844
+    auto zoomPct = UseState<int>(100);
     auto roundedClip = UseState<bool>(true);
     auto scrollThru = UseState<bool>(false);
+    auto overlayCardOpen = UseState<bool>(false);
+    auto modalOpen = UseState<bool>(false);
     auto occludedState = UseState<bool>(false);
-    auto devToolsOn = UseState<bool>(true);
-    auto zoomPct = UseState<int>(100);
     auto readyText = UseState<std::wstring>(L"初始化中…");
-    auto pageTitle = UseState<std::wstring>(L"-");
+    auto pageTitle = UseState<std::wstring>(L"elcpp NativeWebView 交互沙箱");
     auto lastMsg = UseState<std::wstring>(L"暂无消息");
     auto lastEval = UseState<std::wstring>(L"-");
+    auto customPayload = UseState<std::wstring>(L"Hello from elcpp C++");
     auto focusProbe = UseState<std::wstring>(L"");
     auto msgSeq = UseState<int>(0);
 
-    Column(Mod().fillMaxWidth().gapSize(10.f), [&] {
-        Row(Mod().gapSize(6.f).alignItems(Align::Center).wrapItems(true), [&] {
-            Button(ButtonProps{
-                .label = L"内联交互页",
-                .size = ControlSize::Sm,
-                .onClick = [ctrl] { ctrl->setHtml(demoWebViewHtml()); },
-            });
-            Button(ButtonProps{
-                .label = L"加载 example.com",
-                .size = ControlSize::Sm,
-                .onClick = [ctrl] { ctrl->navigate(L"https://example.com"); },
-            });
-            Button(ButtonProps{
-                .label = L"C++ → 网页发消息",
-                .type = ButtonType::Primary,
-                .size = ControlSize::Sm,
-                .onClick = [ctrl, msgSeq] {
-                    const int next = msgSeq.peek() + 1;
-                    msgSeq.set(next);
-                    ctrl->postMessage(L"{\"from\":\"elcpp\",\"seq\":" + std::to_wstring(next) +
-                                      L",\"text\":\"Hello from Native C++\"}");
-                },
-            });
-            Button(ButtonProps{
-                .label = L"evalJs 读标题",
-                .size = ControlSize::Sm,
-                .onClick = [ctrl, lastEval] {
-                    ctrl->evalJs(L"document.title", [lastEval](const std::wstring& res) { lastEval.set(res); });
-                },
-            });
-            Button(ButtonProps{
-                .label = L"缩放 " + std::to_wstring(zoomPct.get()) + L"%",
-                .size = ControlSize::Sm,
-                .onClick = [ctrl, zoomPct] {
-                    const int cur = zoomPct.peek();
-                    const int next = (cur == 100) ? 125 : (cur == 125 ? 75 : 100);
-                    zoomPct.set(next);
-                    ctrl->setZoomFactor(static_cast<double>(next) / 100.0);
-                },
-            });
-            Button(ButtonProps{
-                .label = devToolsOn.get() ? L"关闭 DevTools" : L"开启 DevTools",
-                .size = ControlSize::Sm,
-                .onClick = [devToolsOn] { devToolsOn.set(!devToolsOn.peek()); },
-            });
-            Button(ButtonProps{
-                .label = overlayCardOpen.get() ? L"收起半透明叠加面板" : L"半透明面板叠在活网页上",
-                .type = overlayCardOpen.get() ? ButtonType::Primary : ButtonType::Default,
-                .size = ControlSize::Sm,
-                .onClick = [overlayCardOpen] { overlayCardOpen.set(!overlayCardOpen.peek()); },
-            });
-            Button(ButtonProps{
-                .label = roundedClip.get() ? L"圆角裁剪: 18px" : L"圆角裁剪: 0px",
-                .size = ControlSize::Sm,
-                .onClick = [roundedClip] { roundedClip.set(!roundedClip.peek()); },
-            });
-            Button(ButtonProps{
-                .label = scrollThru.get() ? L"滚轮: 穿透外层 Scroll" : L"滚轮: 滚动网页内部",
-                .size = ControlSize::Sm,
-                .onClick = [scrollThru] { scrollThru.set(!scrollThru.peek()); },
-            });
-            Button(ButtonProps{
-                .label = L"模态对话框叠加",
-                .type = ButtonType::Warning,
-                .size = ControlSize::Sm,
-                .onClick = [modalOpen] { modalOpen.set(true); },
-            });
-        });
+    // 切换亮/暗主题时实时通知内联网页同步样式，避免无谓重载闪烁
+    UseEffect(static_cast<uint64_t>(isDark ? 2u : 1u), [ctrl, isDark] {
+        ctrl->evalJs(isDark ? L"window.__setElcppTheme && window.__setElcppTheme(true)"
+                            : L"window.__setElcppTheme && window.__setElcppTheme(false)");
+    });
 
+    WebViewVirtualViewport vp{};
+    if (viewportPreset.get() == 1) {
+        vp.width = 768;
+        vp.height = 1024;
+    } else if (viewportPreset.get() == 2) {
+        vp.width = 390;
+        vp.height = 844;
+    }
+
+    static const std::vector<SegmentedOption> kPageOpts = {
+        { L"0", L"交互沙箱" },
+        { L"1", L"响应式看板" },
+        { L"2", L"example.com" },
+    };
+    static const std::vector<SegmentedOption> kViewportOpts = {
+        { L"0", L"自适应" },
+        { L"1", L"平板 768" },
+        { L"2", L"手机 390" },
+    };
+    static const std::vector<SegmentedOption> kZoomOpts = {
+        { L"75", L"75%" },
+        { L"100", L"100%" },
+        { L"125", L"125%" },
+    };
+
+    const std::wstring& initialHtml = UseMemo<std::wstring>(2, [isDark] { return buildWebViewSandboxHtml(isDark); });
+    const float cornerRad = roundedClip.get() ? 14.f : 0.f;
+
+    Column(Mod().fillMaxWidth().gapSize(12.f), [&] {
+        // 1. 顶部场景切换与运行时状态条
         Row(Mod().fillMaxWidth().gapSize(8.f).alignItems(Align::Center).wrapItems(true), [&] {
-            Tag({ .text = L"后端: " + readyText.get(), .type = ctrl->isAvailable() ? 1 : 2 });
-            Tag({ .text = ctrl->isCompositionMode() ? L"宿主: DComp 无 Airspace 合成"
-                                                    : L"宿主: HWND 兼容模式",
+            Segmented({ .value = std::to_wstring(pagePreset.get()),
+                        .options = &kPageOpts,
+                        .size = ControlSize::Sm,
+                        .onChange = [ctrl, pagePreset, isDark](std::wstring v) {
+                            const int idx = (v == L"1") ? 1 : (v == L"2" ? 2 : 0);
+                            pagePreset.set(idx);
+                            if (idx == 0) ctrl->setHtml(buildWebViewSandboxHtml(isDark));
+                            else if (idx == 1) ctrl->setHtml(buildWebViewResponsiveHtml(isDark));
+                            else ctrl->navigate(L"https://example.com");
+                        } });
+            Box(Mod().growWeight(1.f));
+            Tag({ .text = readyText.get(), .type = ctrl->isAvailable() ? 1 : 2 });
+            Tag({ .text = ctrl->isCompositionMode() ? L"DComp 无 Airspace" : L"HWND 兼容",
                   .type = ctrl->isCompositionMode() ? 1 : 0 });
-            Tag({ .text = occludedState.get() ? L"Airspace: 快照避让" : L"Airspace: 实时显示",
-                  .type = occludedState.get() ? 2 : 1 });
-            Input(InputProps{
-                      .value = focusProbe.get(),
-                      .placeholder = L"焦点穿梭测试框（Tab / 点击验证）",
-                      .onChange = [focusProbe](std::wstring v) { focusProbe.set(std::move(v)); },
-                      .size = ControlSize::Sm,
-                  },
-                  Mod().growWeight(1.f));
+            if (occludedState.get()) {
+                Tag({ .text = L"快照避让中", .type = 2 });
+            }
         });
 
-        StyledText(L"标题: " + pageTitle.get() + L"  |  evalJs: " + lastEval.get() + L"  |  最近消息: " + lastMsg.get(),
-                   makeFont(Tk::kFontSizeXs, 400), Tk::kColorTextSecondary);
+        // 2. 视口仿真、缩放与叠加特性控制栏
+        Row(Mod().fillMaxWidth().padding(10.f, 8.f).gapSize(10.f).alignItems(Align::Center).wrapItems(true)
+                 .radius(8.f).background(Tok::color(Tk::kColorBgPage))
+                 .border(Tok::color(Tk::kColorBorderLight), 1.f),
+            [&] {
+                Row(Mod().gapSize(6.f).alignItems(Align::Center), [&] {
+                    StyledText(L"视口", makeFont(Tk::kFontSizeXs, 500), Tk::kColorTextSecondary);
+                    Segmented({ .value = std::to_wstring(viewportPreset.get()),
+                                .options = &kViewportOpts,
+                                .size = ControlSize::Sm,
+                                .onChange = [viewportPreset](std::wstring v) {
+                                    viewportPreset.set(v == L"1" ? 1 : (v == L"2" ? 2 : 0));
+                                } });
+                });
+                Row(Mod().gapSize(6.f).alignItems(Align::Center), [&] {
+                    StyledText(L"缩放", makeFont(Tk::kFontSizeXs, 500), Tk::kColorTextSecondary);
+                    Segmented({ .value = std::to_wstring(zoomPct.get()),
+                                .options = &kZoomOpts,
+                                .size = ControlSize::Sm,
+                                .onChange = [ctrl, zoomPct](std::wstring v) {
+                                    const int next = (v == L"75") ? 75 : (v == L"125" ? 125 : 100);
+                                    zoomPct.set(next);
+                                    ctrl->setZoomFactor(static_cast<double>(next) / 100.0);
+                                } });
+                });
+                Box(Mod().growWeight(1.f));
+                Button(ButtonProps{
+                    .label = roundedClip.get() ? L"圆角 14px" : L"直角 0px",
+                    .size = ControlSize::Sm,
+                    .onClick = [roundedClip] { roundedClip.set(!roundedClip.peek()); },
+                });
+                Button(ButtonProps{
+                    .label = scrollThru.get() ? L"滚轮: 穿透外层" : L"滚轮: 网页内部",
+                    .size = ControlSize::Sm,
+                    .onClick = [scrollThru] { scrollThru.set(!scrollThru.peek()); },
+                });
+                Button(ButtonProps{
+                    .label = overlayCardOpen.get() ? L"收起叠层" : L"半透明叠层",
+                    .type = overlayCardOpen.get() ? ButtonType::Primary : ButtonType::Default,
+                    .size = ControlSize::Sm,
+                    .onClick = [overlayCardOpen] { overlayCardOpen.set(!overlayCardOpen.peek()); },
+                });
+                Button(ButtonProps{
+                    .label = L"模态弹窗",
+                    .size = ControlSize::Sm,
+                    .onClick = [modalOpen] { modalOpen.set(true); },
+                });
+            });
 
-        Stack(Mod().fillMaxWidth().fixedHeight(340.f), [&] {
+        // 3. 浏览器主舞台（460px 充裕可视高度；不给外层传 radius+clipContent 避免离屏层吞掉 DComp 挖洞）
+        Stack(Mod().fillMaxWidth().fixedHeight(460.f), [&] {
             NativeWebView(
                 NativeWebViewProps{
-                    .html = demoWebViewHtml(),
+                    .html = initialHtml,
                     .controller = ctrl,
                     .showToolbar = true,
                     .editableAddressBar = true,
-                    .devTools = devToolsOn.get(),
+                    .devTools = true,
                     .zoomFactor = static_cast<double>(zoomPct.get()) / 100.0,
+                    .virtualViewport = vp,
                     .airspaceAutoHide = true,
                     .composition = true,
-                    .cornerRadius = roundedClip.get() ? 18.f : 0.f,
+                    .cornerRadius = cornerRad,
                     .scrollToContainer = scrollThru.get(),
                     .onTitleChanged = [pageTitle](const std::wstring& t) { pageTitle.set(t.empty() ? L"-" : t); },
                     .onNavigationFailed = [lastMsg](const std::wstring& u, int, const std::wstring& err) {
@@ -772,19 +871,19 @@ void demoNativeWebView() {
                     },
                     .onAirspaceChange = [occludedState](bool occ) { occludedState.set(occ); },
                 },
-                Mod().fillMaxSize().radius(roundedClip.get() ? 18.f : 0.f));
+                Mod().fillMaxSize());
 
             if (overlayCardOpen.get()) {
-                // 直接叠加在活 WebView2 上方的半透明下拉面板（零闪烁、灰度抗锯齿保护、不穿透鼠标）
+                // 直接合成于活 WebView2 视觉之上的半透明悬浮卡片（零闪烁、不穿透鼠标）
                 Box(Mod().padding(20.f, 56.f, 20.f, 20.f).alignItems(Align::Start), [&] {
-                    Column(Mod().fixedWidth(300.f).padding(14.f).gapSize(8.f).radius(12.f)
-                               .background(Tok::color(Tk::kColorBgCard).withAlpha(0.86f))
+                    Column(Mod().fixedWidth(310.f).padding(14.f).gapSize(8.f).radius(12.f)
+                               .background(Tok::color(Tk::kColorBgCard).withAlpha(0.90f))
                                .border(Tok::color(Tk::kColorPrimary).withAlpha(0.65f), 1.f),
                            [&] {
-                               StyledText(L"无 Airspace 半透明叠加层",
+                               StyledText(L"DComp 无 Airspace 半透明叠层",
                                           makeFont(Tk::kFontSizeSm, 600), Tk::kColorTextPrimary);
-                               StyledText(L"直接合成在活 WebView2 视觉之上：挖洞区文字自动切换灰度抗锯齿，外侧保持 ClearType，点击不穿透网页。",
-                                          makeFont(Tk::kFontSizeXs), Tk::kColorTextSecondary);
+                               StyledText(L"直接叠加在活网页上方：点击被本层正常拦截不穿透底层，网页仍保持实时响应与动画。",
+                                          makeFont(Tk::kFontSizeXs), Tk::kColorTextSecondary, Mod(), Align::Start, 0);
                                Row(Mod().gapSize(6.f), [&] {
                                    Button(ButtonProps{
                                        .label = L"向网页发送测试消息",
@@ -794,7 +893,7 @@ void demoNativeWebView() {
                                            const int next = msgSeq.peek() + 1;
                                            msgSeq.set(next);
                                            ctrl->postMessage(L"{\"from\":\"Overlay\",\"seq\":" +
-                                                             std::to_wstring(next) + L"}");
+                                                             std::to_wstring(next) + L",\"note\":\"来自原生悬浮层\"}");
                                        },
                                    });
                                    Button(ButtonProps{
@@ -808,6 +907,61 @@ void demoNativeWebView() {
             }
         });
 
+        // 4. C++ ↔ JS 双向通信与焦点穿梭调试面板
+        Column(Mod().fillMaxWidth().padding(12.f, 10.f).gapSize(8.f).radius(8.f)
+                    .background(Tok::color(Tk::kColorBgPage))
+                    .border(Tok::color(Tk::kColorBorderLight), 1.f),
+               [&] {
+                   Row(Mod().fillMaxWidth().gapSize(8.f).alignItems(Align::Center).wrapItems(true), [&] {
+                       Input(InputProps{
+                                 .value = customPayload.get(),
+                                 .placeholder = L"输入要发送到网页的消息内容…",
+                                 .onChange = [customPayload](std::wstring v) { customPayload.set(std::move(v)); },
+                                 .size = ControlSize::Sm,
+                             },
+                             Mod().growWeight(1.2f));
+                       Button(ButtonProps{
+                           .label = L"C++ → 网页发消息",
+                           .type = ButtonType::Primary,
+                           .size = ControlSize::Sm,
+                           .onClick = [ctrl, msgSeq, customPayload] {
+                               const int next = msgSeq.peek() + 1;
+                               msgSeq.set(next);
+                               std::wstring text = customPayload.peek();
+                               if (text.empty()) text = L"Ping from elcpp";
+                               std::wstring escaped;
+                               for (wchar_t ch : text) {
+                                   if (ch == L'\\' || ch == L'"') escaped.push_back(L'\\');
+                                   escaped.push_back(ch);
+                               }
+                               ctrl->postMessage(L"{\"from\":\"elcpp\",\"seq\":" + std::to_wstring(next) +
+                                                 L",\"text\":\"" + escaped + L"\"}");
+                           },
+                       });
+                       Button(ButtonProps{
+                           .label = L"evalJs 读视口",
+                           .size = ControlSize::Sm,
+                           .onClick = [ctrl, lastEval] {
+                               ctrl->evalJs(L"document.title + ' (' + window.innerWidth + 'x' + window.innerHeight + ')'",
+                                            [lastEval](const std::wstring& res) { lastEval.set(res); });
+                           },
+                       });
+                       Input(InputProps{
+                                 .value = focusProbe.get(),
+                                 .placeholder = L"焦点穿梭框 (Tab)",
+                                 .onChange = [focusProbe](std::wstring v) { focusProbe.set(std::move(v)); },
+                                 .size = ControlSize::Sm,
+                             },
+                             Mod().fixedWidth(170.f));
+                   });
+                   Row(Mod().fillMaxWidth().gapSize(14.f).alignItems(Align::Center).wrapItems(true), [&] {
+                       StyledText(L"标题: " + pageTitle.get(), makeFont(Tk::kFontSizeXs), Tk::kColorTextSecondary);
+                       StyledText(L"evalJs: " + lastEval.get(), makeMono(11.5f), Tk::kColorTextSecondary);
+                       StyledText(L"最近消息: " + lastMsg.get(), makeMono(11.5f), Tk::kColorPrimary,
+                                  Mod().growWeight(1.f));
+                   });
+               });
+
         Dialog(
             DialogProps{
                 .title = L"覆盖层叠加验证",
@@ -818,7 +972,7 @@ void demoNativeWebView() {
                 StyledText(ctrl->isCompositionMode()
                                ? L"当前处于 DComp 无 Airspace 合成模式：本模态对话框直接叠加在活 WebView2 上方，无需隐藏网页或退回静态截图。"
                                : L"当前处于 HWND 兼容模式：帧末同步已自动捕获快照占位并隐藏原生子窗口，关闭后自动恢复。",
-                           makeFont(Tk::kFontSizeSm, 400), Tk::kColorTextRegular);
+                           makeFont(Tk::kFontSizeSm, 400), Tk::kColorTextRegular, Mod(), Align::Start, 0);
             },
             modalOpen.get(),
             [&] {
@@ -892,21 +1046,48 @@ const Example kSvgImageExamples[] = {
 });)cpp" },
 };
 
+const ApiRow kWebViewProps[] = {
+    { "url", "wstring_view", "\"\"", "目标导航 URL（html 为空且变化时自动导航）" },
+    { "html", "wstring_view", "\"\"", "内联 HTML 字符串（非空时优先于 url 渲染）" },
+    { "controller", "shared_ptr<WebViewController>", "nullptr", "外部持久化控制器（evalJs / postMessage / CDP / 离线保活）" },
+    { "showToolbar", "bool", "true", "是否显示内建前进/后退/刷新与地址栏" },
+    { "editableAddressBar", "bool", "true", "地址栏是否支持编辑 URL 并回车导航" },
+    { "devTools", "bool", "false", "是否允许开发者工具并在工具栏显示入口" },
+    { "zoomFactor", "double", "1.0", "页面缩放系数（0.25 ~ 5.0）" },
+    { "virtualViewport", "WebViewVirtualViewport", "{0, 0}", "GPU 虚拟视口仿真尺寸（如 768×1024 平板 / 390×844 手机）" },
+    { "composition", "bool", "true", "硬件 D2D 下优先启用 DirectComposition 无 Airspace 合成宿主" },
+    { "cornerRadius", "float", "0", "活网页裁剪圆角半径（DIP）" },
+    { "scrollToContainer", "bool", "false", "true 时滚轮穿透给外层 Scroll 容器" },
+    { "airspaceAutoHide", "bool", "true", "HWND 兼容模式下浮层遮挡时自动快照避让" },
+};
+
+const ApiRow kWebViewEvents[] = {
+    { "onReady", "void(bool, const wstring&)", "-", "底层 WebView2 宿主初始化就绪或回退状态通知" },
+    { "onUrlChanged", "void(const wstring&)", "-", "当前页面 URL 变更回调" },
+    { "onTitleChanged", "void(const wstring&)", "-", "当前页面标题变更回调" },
+    { "onMessage", "void(const wstring&)", "-", "接收网页 window.chrome.webview.postMessage 发送的 JSON" },
+    { "onNavigationFailed", "void(const wstring&, int, const wstring&)", "-", "页面导航失败错误回调" },
+    { "onAirspaceChange", "void(bool)", "-", "HWND 模式下进入/退出快照避让态通知" },
+};
+
 const Example kWebViewExamples[] = {
-    { "NativeWebView 完整交互与 Airspace 自动避让",
-      "Windows 接入 Edge WebView2（支持可编辑地址栏、滚动裁剪、父窗移动同步、焦点回收、evalJs/postMessage 双向通信、缩放、DevTools 与快照避让）；Linux 保留安全占位模式。",
+    { "NativeWebView 交互沙箱、虚拟视口与无 Airspace 合成",
+      "集成内联主题同步沙箱、响应式设备仿真（平板/手机 GPU 缩放）、双向 JS↔C++ 消息调试、可编辑地址栏、DevTools 与半透明原生叠层验证。",
       demoNativeWebView,
       R"cpp(auto ctrl = WebViewController::create();
 NativeWebView(NativeWebViewProps{
     .html = htmlContent,
     .controller = ctrl,
+    .showToolbar = true,
     .editableAddressBar = true,
     .devTools = true,
-    .airspaceAutoHide = true,
+    .virtualViewport = { .width = 390, .height = 844 },
+    .composition = true,
+    .cornerRadius = 14.f,
     .onMessage = [&](const std::wstring& json) { ... },
 });
 ctrl->evalJs(L"document.title", [&](const std::wstring& title) { ... });
-ctrl->postMessage(L"{\"from\":\"elcpp\"}");)cpp" },
+ctrl->postMessage(L"{\"from\":\"elcpp\",\"text\":\"Hello\"}");)cpp" },
 };
 
 }  // namespace
@@ -973,9 +1154,13 @@ void RegisterAiAgent(std::vector<DocSection>* out) {
         .id = "webview",
         .group = "其它",
         .title = "原生网页视图",
-        .desc = "运行时动态探测 WebView2 / WebKitGTK，联动 hasActiveOverlayIntersecting() 实现 Airspace 避让。",
+        .desc = "Windows 接入 Edge WebView2（DirectComposition 无 Airspace 合成、GPU 虚拟视口仿真与 JS↔C++ 双向通信）。",
         .examples = kWebViewExamples,
         .exampleCount = std::size(kWebViewExamples),
+        .props = kWebViewProps,
+        .propCount = std::size(kWebViewProps),
+        .events = kWebViewEvents,
+        .eventCount = std::size(kWebViewEvents),
         .status = "新增",
     });
 }

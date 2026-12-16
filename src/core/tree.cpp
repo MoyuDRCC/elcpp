@@ -839,10 +839,10 @@ void paintNodeRec(Node& n, Canvas& c, Point origin, const Rect& cullRect,
     if (clipChildren) nextWorldClip = nextWorldClip.intersect(transformRectBounds(r, nextWorldTransform));
     if (scroll) nextWorldClip = nextWorldClip.intersect(transformRectBounds(scrollClip, nextWorldTransform));
 
-    // 仅对“已知含毛玻璃”或“首次探针的透明浮层”预捕获主背板：
-    // 毛玻璃浮层首帧即无闪变；普通不透明弹窗/Tooltip 首帧探测未用毛玻璃后后续帧零 Flush 开销
+    // 仅在即将压入离屏透明度层（layerDepth_ > 0 无法实时采样主背板）时预捕获主背板：
+    // 浮层淡入/淡出无闪变，同时避免非离屏节点（如 PaintBox / DockSpace）在自身绘制前错采旧背板
     bool openedBackdropScope = false;
-    if (n.usesBackdrop() || (n.isOverlay() && useOpacityLayer && !n.backdropProbed())) {
+    if (useOpacityLayer && (n.usesBackdrop() || (n.isOverlay() && !n.backdropProbed()))) {
         const Rect worldR = transformRectBounds(r, nextWorldTransform);
         openedBackdropScope = c.beginBackdropScope(worldR);
     }

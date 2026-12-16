@@ -332,6 +332,7 @@ public:
         activeBackdrops_.clear();
     }
     void setCompositionPunchEnabled(bool enabled) { compositionPunchEnabled_ = enabled; }
+    void setGrayscaleText(bool grayscale) { grayscaleText_ = grayscale; }
     // 切换目标位图或 DPI 时仅刷新目标绑定资源，保留工厂级几何与已编译矢量图标缓存
     void rebindTarget(ID2D1RenderTarget* target, float dpi);
 
@@ -1218,7 +1219,8 @@ void CanvasD2D::fillBackdropBlur(const Rect& r, float radius, float blurSigma, f
         activeBackdrops_.push_back(Rect{ dipL, dipT, dipR - dipL, dipB - dipT });
     }
 
-    const bool useSnapshot = backdropScopeActive_ && backdropBmp_ && dc11_;
+    // 仅在离屏图层内（layerDepth_ > 0）使用预捕获快照；主背板直绘时始终实时采样当前 targetBmp
+    const bool useSnapshot = (layerDepth_ > 0) && backdropScopeActive_ && backdropBmp_ && dc11_;
     if (!dc11_ || (!useSnapshot && layerDepth_ > 0)) {
         // 无预捕获快照且位于离屏层内无法 Flush 拷贝主背板：轻微提浓磨砂底色回退
         Color fallbackTint = tint;
@@ -1842,6 +1844,10 @@ void rebindCanvasD2D(Canvas* canvas, ID2D1RenderTarget* target, float dpi) {
 
 void setCanvasCompositionPunchD2D(Canvas* canvas, bool enabled) {
     static_cast<CanvasD2D*>(canvas)->setCompositionPunchEnabled(enabled);
+}
+
+void setCanvasGrayscaleTextD2D(Canvas* canvas, bool grayscale) {
+    static_cast<CanvasD2D*>(canvas)->setGrayscaleText(grayscale);
 }
 
 }  // namespace el::detail

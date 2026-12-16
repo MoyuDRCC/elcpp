@@ -514,27 +514,74 @@ public:
         }
     }
 
+    void setDefaultBackgroundColor(Color color) override {
+        if (hasDefaultBgColor_ && defaultBgColor_.argb == color.argb) return;
+        hasDefaultBgColor_ = true;
+        defaultBgColor_ = color;
+        applyDefaultBackgroundColor();
+    }
+
     void setVirtualViewport(const WebViewVirtualViewport& vp) override {
         if (virtualViewport_ == vp) return;
         virtualViewport_ = vp;
-        applyBoundsAndVisibility();
+        stageLayoutDirty_ = true;
+        // 活跃 DComp 模式下延后至帧末 syncAtFrameEnd 与 UI punchHole 同帧提交，消除错位闪屏；
+        // 离屏隐藏态立即刷新逻辑尺寸，保证后台抓取与自动化脚本即时拿到目标视口
+        if (!compositionMode_ || !visible_ || !hwndShown_) {
+            applyBoundsAndVisibility();
+        }
         requestParentFrame();
     }
 
     WebViewVirtualViewport virtualViewport() const override { return virtualViewport_; }
 
+    void setStageOverride(const WebViewStageLayout* stage) override {
+        if (!stage) {
+            if (!hasStageOverride_) return;
+            hasStageOverride_ = false;
+            stageOverride_ = {};
+            stageLayoutDirty_ = true;
+            return;
+        }
+        if (hasStageOverride_ &&
+            std::fabs(stageOverride_.stageDip.x - stage->stageDip.x) < 0.05f &&
+            std::fabs(stageOverride_.stageDip.y - stage->stageDip.y) < 0.05f &&
+            std::fabs(stageOverride_.stageDip.w - stage->stageDip.w) < 0.05f &&
+            std::fabs(stageOverride_.stageDip.h - stage->stageDip.h) < 0.05f &&
+            std::fabs(stageOverride_.displayScale - stage->displayScale) < 1e-4f &&
+            stageOverride_.emulated == stage->emulated) {
+            return;
+        }
+        hasStageOverride_ = true;
+        stageOverride_ = *stage;
+        stageLayoutDirty_ = true;
+    }
+
     bool forwardPointerEvent(const InputEvent& ev, const Rect& dipBounds, float dpiScale) override {
         if (!compositionMode_ || !compController_ || !available_) return false;
         const float scale = std::max(1.f, dpiScale);
-        const WebViewStageLayout st = computeWebViewStageLayout(dipBounds, virtualViewport_);
+        const WebViewStageLayout st =
+            hasStageOverride_ ? stageOverride_ : computeWebViewStageLayout(dipBounds, virtualViewport_);
         const bool inStage = !st.emulated || st.stageDip.contains(ev.pos);
         COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS keys = COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_NONE;
         if (ev.shift) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_SHIFT);
         if (ev.ctrl) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_CONTROL);
-        const bool anyBtn = (GetKeyState(VK_LBUTTON) < 0) || (GetKeyState(VK_RBUTTON) < 0) || (GetKeyState(VK_MBUTTON) < 0);
-        if (GetKeyState(VK_LBUTTON) < 0) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON);
-        if (GetKeyState(VK_RBUTTON) < 0) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON);
-        if (GetKeyState(VK_MBUTTON) < 0) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON);
+        bool lDown = (GetKeyState(VK_LBUTTON) < 0);
+        bool rDown = (GetKeyState(VK_RBUTTON) < 0);
+        bool mDown = (GetKeyState(VK_MBUTTON) < 0);
+        if (ev.type == InputType::PointerDown) {
+            if (ev.button == 0) lDown = true;
+            else if (ev.button == 1) rDown = true;
+            else if (ev.button == 2) mDown = true;
+        } else if (ev.type == InputType::PointerUp) {
+            if (ev.button == 0) lDown = false;
+            else if (ev.button == 1) rDown = false;
+            else if (ev.button == 2) mDown = false;
+        }
+        const bool anyBtn = lDown || rDown || mDown;
+        if (lDown) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_LEFT_BUTTON);
+        if (rDown) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_RIGHT_BUTTON);
+        if (mDown) keys = static_cast<COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS>(keys | COREWEBVIEW2_MOUSE_EVENT_VIRTUAL_KEYS_MIDDLE_BUTTON);
 
         bool emitLeaveAfterUp = false;
         if (ev.type == InputType::PointerDown) {
@@ -610,7 +657,8 @@ public:
     bool forwardWheelEvent(const InputEvent& ev, const Rect& dipBounds, float dpiScale) override {
         if (!compositionMode_ || !compController_ || !available_) return false;
         const float scale = std::max(1.f, dpiScale);
-        const WebViewStageLayout st = computeWebViewStageLayout(dipBounds, virtualViewport_);
+        const WebViewStageLayout st =
+            hasStageOverride_ ? stageOverride_ : computeWebViewStageLayout(dipBounds, virtualViewport_);
         if (st.emulated && !st.stageDip.contains(ev.pos)) return false;
         const float invDisplay = (st.displayScale > 1e-4f) ? (1.f / st.displayScale) : 1.f;
         POINT pt{
@@ -635,11 +683,14 @@ public:
         return sent;
     }
 
-    void setFocusFromHost(bool focus, bool reverse) override {
+    void setFocusFromHost(bool focus, bool reverse = false, bool programmatic = false) override {
         if (!controller_ || !available_) return;
         if (focus) {
-            controller_->MoveFocus(reverse ? COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS
-                                           : COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT);
+            const COREWEBVIEW2_MOVE_FOCUS_REASON reason =
+                programmatic ? COREWEBVIEW2_MOVE_FOCUS_REASON_PROGRAMMATIC
+                             : (reverse ? COREWEBVIEW2_MOVE_FOCUS_REASON_PREVIOUS
+                                        : COREWEBVIEW2_MOVE_FOCUS_REASON_NEXT);
+            controller_->MoveFocus(reason);
         }
     }
     std::wstring backendName() const override { return backendName_; }
@@ -651,11 +702,13 @@ public:
 
     void setBounds(const Rect& dipRect, const Rect& clipDipRect, float dpiScale) override {
         const float nextDpi = std::max(1.f, dpiScale);
-        if (bounds_.x == dipRect.x && bounds_.y == dipRect.y && bounds_.w == dipRect.w && bounds_.h == dipRect.h &&
+        if (!stageLayoutDirty_ &&
+            bounds_.x == dipRect.x && bounds_.y == dipRect.y && bounds_.w == dipRect.w && bounds_.h == dipRect.h &&
             clip_.x == clipDipRect.x && clip_.y == clipDipRect.y && clip_.w == clipDipRect.w && clip_.h == clipDipRect.h &&
             std::fabs(dpi_ - nextDpi) < 1e-4f) {
             return;
         }
+        stageLayoutDirty_ = false;
         bounds_ = dipRect;
         clip_ = clipDipRect;
         dpi_ = nextDpi;
@@ -1071,15 +1124,7 @@ private:
             return;
         }
 
-        if (cfg_.transparentBg) {
-            ICoreWebView2Controller2* ctrl2 = nullptr;
-            if (SUCCEEDED(controller_->QueryInterface(__uuidof(ICoreWebView2Controller2),
-                                                      reinterpret_cast<void**>(&ctrl2))) && ctrl2) {
-                COREWEBVIEW2_COLOR transparent{ 0, 0, 0, 0 };
-                ctrl2->put_DefaultBackgroundColor(transparent);
-                ctrl2->Release();
-            }
-        }
+        applyDefaultBackgroundColor();
         if (std::fabs(zoomFactor_ - 1.0) > 1e-3) {
             controller_->put_ZoomFactor(zoomFactor_);
         }
@@ -1408,12 +1453,33 @@ private:
         return std::clamp(rawDpi / 96.f, 1.f, 4.f);
     }
 
+    void applyDefaultBackgroundColor() {
+        if (!controller_) return;
+        ICoreWebView2Controller2* ctrl2 = nullptr;
+        if (SUCCEEDED(controller_->QueryInterface(__uuidof(ICoreWebView2Controller2),
+                                                  reinterpret_cast<void**>(&ctrl2))) && ctrl2) {
+            if (cfg_.transparentBg) {
+                ctrl2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{ 0, 0, 0, 0 });
+            } else if (hasDefaultBgColor_) {
+                // WebView2 DefaultBackgroundColor 仅接受 0 或 255 Alpha，使用实底主题背景避免暗色缩放闪白
+                ctrl2->put_DefaultBackgroundColor(COREWEBVIEW2_COLOR{
+                    static_cast<BYTE>(255),
+                    static_cast<BYTE>(defaultBgColor_.r()),
+                    static_cast<BYTE>(defaultBgColor_.g()),
+                    static_cast<BYTE>(defaultBgColor_.b())
+                });
+            }
+            ctrl2->Release();
+        }
+    }
+
     void applyBoundsAndVisibility() {
         const Rect effectiveClip = clip_.empty() ? bounds_ : clip_;
 
         if (compositionMode_) {
             if (!parentHwnd_ || !IsWindow(parentHwnd_)) return;
-            const WebViewStageLayout st = computeWebViewStageLayout(bounds_, virtualViewport_);
+            const WebViewStageLayout settledSt = computeWebViewStageLayout(bounds_, virtualViewport_);
+            const WebViewStageLayout st = hasStageOverride_ ? stageOverride_ : settledSt;
             const Rect stageVis = st.stageDip.intersect(effectiveClip);
             const bool stageShow = available_ && visible_ && stageVis.w >= 2.f && stageVis.h >= 2.f &&
                                    stageVis.x > -10000.f && stageVis.y > -10000.f;
@@ -1428,18 +1494,22 @@ private:
             const int logicalH = std::max(1, static_cast<int>(std::lround(targetDipH * effDpi)));
 
             if (stageShow) {
-                const int stageFx = static_cast<int>(std::lround(st.stageDip.x * effDpi));
-                const int stageFy = static_cast<int>(std::lround(st.stageDip.y * effDpi));
-                if (controller_ && (stageFx != lastCtrlX_ || stageFy != lastCtrlY_ ||
+                // 逻辑控制器尺寸始终按稳态目标仅更新一次，避免缩放过渡期逐帧触发 Chromium DOM 重排
+                const int settledFx = static_cast<int>(std::lround(settledSt.stageDip.x * effDpi));
+                const int settledFy = static_cast<int>(std::lround(settledSt.stageDip.y * effDpi));
+                if (controller_ && (settledFx != lastCtrlX_ || settledFy != lastCtrlY_ ||
                                     logicalW != lastCtrlW_ || logicalH != lastCtrlH_)) {
-                    lastCtrlX_ = stageFx;
-                    lastCtrlY_ = stageFy;
+                    lastCtrlX_ = settledFx;
+                    lastCtrlY_ = settledFy;
                     lastCtrlW_ = logicalW;
                     lastCtrlH_ = logicalH;
-                    RECT cr{ stageFx, stageFy, stageFx + logicalW, stageFy + logicalH };
+                    RECT cr{ settledFx, settledFy, settledFx + logicalW, settledFy + logicalH };
                     controller_->put_Bounds(cr);
                 }
-                const float invScale = (st.displayScale > 1e-4f) ? (1.f / st.displayScale) : 1.f;
+                const float dispScale = st.displayScale;
+                const int stageFx = static_cast<int>(std::lround(st.stageDip.x * effDpi));
+                const int stageFy = static_cast<int>(std::lround(st.stageDip.y * effDpi));
+                const float invScale = (dispScale > 1e-4f) ? (1.f / dispScale) : 1.f;
                 const float vl = std::clamp((stageVis.x * effDpi - static_cast<float>(stageFx)) * invScale,
                                             0.f, static_cast<float>(logicalW));
                 const float vt = std::clamp((stageVis.y * effDpi - static_cast<float>(stageFy)) * invScale,
@@ -1448,19 +1518,21 @@ private:
                                             vl, static_cast<float>(logicalW));
                 const float vb = std::clamp((stageVis.bottom() * effDpi - static_cast<float>(stageFy)) * invScale,
                                             vt, static_cast<float>(logicalH));
-                const float rad = std::min((cornerRadiusDip_ * effDpi) * invScale,
-                                           std::min(vr - vl, vb - vt) * 0.5f);
+                // 过渡期圆角完全由上层 UI punchHole 抗锯齿遮罩承接，避免展开态底边方形拼接处被 DComp 二次裁角
+                const float rad = hasStageOverride_
+                                      ? 0.f
+                                      : std::min((cornerRadiusDip_ * effDpi) * invScale,
+                                                 std::min(vr - vl, vb - vt) * 0.5f);
 
                 // 仅当 DComp 几何/变换/可见态实际变化时提交合成树，消除 60fps 动画期每帧冗余 Commit
                 const bool dcompDirty =
                     !dcompStateValid_ || !lastDcompShown_ || stageFx != lastDcompFx_ || stageFy != lastDcompFy_ ||
-                    std::fabs(st.displayScale - lastDcompScale_) > 1e-5f ||
+                    std::fabs(dispScale - lastDcompScale_) > 1e-5f ||
                     std::fabs(vl - lastClipL_) > 0.05f || std::fabs(vt - lastClipT_) > 0.05f ||
                     std::fabs(vr - lastClipR_) > 0.05f || std::fabs(vb - lastClipB_) > 0.05f ||
                     std::fabs(rad - lastClipRad_) > 0.05f;
                 if (dcompDirty) {
                     if (slotVisual_) {
-                        const float dispScale = st.displayScale;
                         D2D_MATRIX_3X2_F mat{};
                         mat._11 = dispScale;
                         mat._12 = 0.f;
@@ -1472,8 +1544,9 @@ private:
                         slotVisual_->SetOffsetY(0.f);
                         slotVisual_->SetTransform(mat);
                         slotVisual_->SetBitmapInterpolationMode(
-                            dispScale < 0.999f ? DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR
-                                               : DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
+                            std::fabs(dispScale - 1.f) > 1e-3f
+                                ? DCOMPOSITION_BITMAP_INTERPOLATION_MODE_LINEAR
+                                : DCOMPOSITION_BITMAP_INTERPOLATION_MODE_NEAREST_NEIGHBOR);
                     }
                     if (dcompClip_) {
                         // DirectComposition 的 Clip 定义在变换前局部坐标系内，随 SetTransform 一同缩放和平移
@@ -1685,6 +1758,7 @@ private:
             if (cfg_.surface) cfg_.surface->releaseCompositionUnderlay(slotVisual_);
             else slotVisual_->Release();
             slotVisual_ = nullptr;
+            requestParentFrame();
         }
         dcompDevice_ = nullptr;
         dcompStateValid_ = false;
@@ -1774,7 +1848,12 @@ private:
     HWND childHwnd_ = nullptr;
     bool compositionMode_ = false;
     float cornerRadiusDip_ = 0.f;
+    bool hasDefaultBgColor_ = false;
+    Color defaultBgColor_{};
     WebViewVirtualViewport virtualViewport_{};
+    bool hasStageOverride_ = false;
+    WebViewStageLayout stageOverride_{};
+    bool stageLayoutDirty_ = false;
     bool pointerInStage_ = false;
     bool stagePointerCaptured_ = false;
     bool dcompStateValid_ = false;

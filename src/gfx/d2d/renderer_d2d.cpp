@@ -35,6 +35,7 @@ void resetCanvasD2D(Canvas* canvas);
 void setCanvasFrameClipD2D(Canvas* canvas, const Rect& clipDip);
 void rebindCanvasD2D(Canvas* canvas, ID2D1RenderTarget* target, float dpi);
 void setCanvasCompositionPunchD2D(Canvas* canvas, bool enabled);
+void setCanvasGrayscaleTextD2D(Canvas* canvas, bool grayscale);
 ImageStore* createImageStoreD2D();
 void setImageStoreDeviceD2D(ImageStore* store, ID2D1RenderTarget* device);   // 设备重建时整体失效
 TextShaper* createTextShaperD2D(float dpi);
@@ -174,7 +175,7 @@ public:
 
 private:
     bool createDeviceContext();
-    bool createSwapChain(HWND hwnd, UINT width, UINT height);
+    bool createSwapChain(HWND hwnd, UINT width, UINT height, IDCompositionTarget* reuseTarget = nullptr);
     bool resizeSwapChainBuffers(UINT allocW, UINT allocH);
     bool createTargetBitmap();
     bool createSoftwareTarget(UINT width, UINT height);
@@ -211,6 +212,7 @@ private:
     bool boundSoftware_ = false;
     bool dcompBound_ = false;
     bool dcompCommitPending_ = false;
+    bool inFrame_ = false;                  // 是否正处于 BeginDraw..Present 帧内（用于将 DComp Commit 合批到 Present 后）
     ID3D11Device* boundDevice_ = nullptr;   // 建 DC 时用的设备，用来发现设备重建
     bool firstPresentPending_ = true;          // 交换链创建/Resize 后首帧必须整帧提交（DXGI Present1 规范）
     bool otherBufferStale_ = true;             // 双缓冲另一缓冲尚未与当前内容同步，下帧需整帧补齐
@@ -437,8 +439,17 @@ void SurfaceD2D::releaseDeviceResources() {
     invalidateBufferState(true);
 }
 
-bool SurfaceD2D::createSwapChain(HWND hwnd, UINT width, UINT height) {
-    releaseComposition();
+bool SurfaceD2D::createSwapChain(HWND hwnd, UINT width, UINT height, IDCompositionTarget* reuseTarget) {
+    if (!reuseTarget) {
+        releaseComposition();
+    } else {
+        // 复用既有 DComp Target 时不提前 Commit 空树，保持上一帧画面直到新交换链首帧 Present 原子切换
+        if (dcompVisual_) dcompVisual_->SetContent(nullptr);
+        dcompVisual_.Reset();
+        dcompTarget_.Reset();
+        dcompBound_ = false;
+        dcompCommitPending_ = false;
+    }
     swapChain_.Reset();
     allocWidth_ = 0;
     allocHeight_ = 0;
@@ -466,7 +477,16 @@ bool SurfaceD2D::createSwapChain(HWND hwnd, UINT width, UINT height) {
             renderer_.dxgiFactory()->CreateSwapChainForComposition(renderer_.d3d(), &desc, nullptr, &swapChain_);
         if (SUCCEEDED(hr) && swapChain_) {
             // 默认 topmost=FALSE 放于子 HWND 之下；挂载 WebView2 Composition 时按需切为 topmost=TRUE + 预乘 Alpha
-            hr = dcomp->CreateTargetForHwnd(hwnd, topmostPremultiplied_ ? TRUE : FALSE, &dcompTarget_);
+            if (reuseTarget) {
+                dcompTarget_ = reuseTarget;
+            } else {
+                hr = dcomp->CreateTargetForHwnd(hwnd, topmostPremultiplied_ ? TRUE : FALSE, &dcompTarget_);
+                if (FAILED(hr)) {
+                    // 若同帧刚释放同槽位 Target 尚未 Commit，补一次 Commit 后重试创建
+                    dcomp->Commit();
+                    hr = dcomp->CreateTargetForHwnd(hwnd, topmostPremultiplied_ ? TRUE : FALSE, &dcompTarget_);
+                }
+            }
             if (SUCCEEDED(hr)) hr = dcomp->CreateVisual(&dcompVisual_);
             if (SUCCEEDED(hr)) {
                 hr = dcompVisual_->SetClip(
@@ -682,12 +702,21 @@ void* SurfaceD2D::acquireCompositionUnderlay(void** outDevice) {
     if (renderer_.isSoftware() || !dcomp || !hwnd_) return nullptr;
 
     if (underlayRefCount_ == 0) {
-        // 首次挂载无 Airspace 合成宿主：按需将 UI 层翻转至 topmost=TRUE + PREMULTIPLIED
+        // 首次挂载无 Airspace 合成宿主：复接既有 topmost=FALSE 目标为 underlayTarget_，
+        // 同步暂存新 topmost=TRUE + PREMULTIPLIED 交换链，延后至下一帧 Present 后一次性 Commit，避免整窗闪烁
         const bool wasNormal = !topmostPremultiplied_;
         topmostPremultiplied_ = true;
         if (wasNormal && swapChain_) {
             releaseTarget();
-            releaseComposition();  // 先释放旧的 topmost=FALSE 目标并 Commit，避免新建 FALSE 目标冲突
+            if (dcompBound_ && dcompTarget_ && !underlayTarget_) {
+                underlayTarget_ = std::move(dcompTarget_);
+                if (dcompVisual_) dcompVisual_->SetContent(nullptr);
+                dcompVisual_.Reset();
+                dcompBound_ = false;
+                dcompCommitPending_ = false;
+            } else {
+                releaseComposition();
+            }
             swapChain_.Reset();
             if (!createSwapChain(hwnd_, width_ > 0 ? width_ : 1u, height_ > 0 ? height_ : 1u) ||
                 !createTargetBitmap()) {
@@ -698,12 +727,15 @@ void* SurfaceD2D::acquireCompositionUnderlay(void** outDevice) {
             if (canvas_) setCanvasCompositionPunchD2D(canvas_, true);
         }
     }
-    if (!underlayTarget_ || !underlayRootVisual_) {
-        if (FAILED(dcomp->CreateTargetForHwnd(hwnd_, FALSE, &underlayTarget_)) ||
-            FAILED(dcomp->CreateVisual(&underlayRootVisual_)) ||
+    if (!underlayTarget_) {
+        if (FAILED(dcomp->CreateTargetForHwnd(hwnd_, FALSE, &underlayTarget_))) {
+            return nullptr;
+        }
+    }
+    if (!underlayRootVisual_) {
+        if (FAILED(dcomp->CreateVisual(&underlayRootVisual_)) ||
             FAILED(underlayTarget_->SetRoot(underlayRootVisual_.Get()))) {
             underlayRootVisual_.Reset();
-            underlayTarget_.Reset();
             return nullptr;
         }
     }
@@ -715,7 +747,8 @@ void* SurfaceD2D::acquireCompositionUnderlay(void** outDevice) {
         return nullptr;
     }
     ++underlayRefCount_;
-    dcomp->Commit();
+    // 若新交换链正在等待首帧 Present，则跳过此处 Commit，交由 endFrame 在 Present 后原子提交
+    if (!dcompCommitPending_) dcomp->Commit();
     if (outDevice) *outDevice = dcomp;
     return slot;
 }
@@ -730,26 +763,42 @@ void SurfaceD2D::releaseCompositionUnderlay(void* slotVisual) {
     if (underlayRefCount_ > 0) --underlayRefCount_;
     if (underlayRefCount_ == 0) {
         if (underlayRootVisual_) underlayRootVisual_->RemoveAllVisuals();
-        if (underlayTarget_) underlayTarget_->SetRoot(nullptr);
         underlayRootVisual_.Reset();
-        underlayTarget_.Reset();
+        ComPtr<IDCompositionTarget> reuseNormalTarget = std::move(underlayTarget_);
         if (topmostPremultiplied_) {
             topmostPremultiplied_ = false;
             if (canvas_) setCanvasCompositionPunchD2D(canvas_, false);
             if (swapChain_ && hwnd_) {
                 releaseTarget();
-                releaseComposition();
+                // 拆除 topmost=TRUE 目标并复用底层 topmost=FALSE 目标，延后至下帧 Present 后原子提交以消除关闭闪屏
+                if (dcompVisual_) dcompVisual_->SetContent(nullptr);
+                if (dcompTarget_) dcompTarget_->SetRoot(nullptr);
+                dcompVisual_.Reset();
+                dcompTarget_.Reset();
+                dcompBound_ = false;
+                dcompCommitPending_ = false;
                 swapChain_.Reset();
-                if (createSwapChain(hwnd_, width_ > 0 ? width_ : 1u, height_ > 0 ? height_ : 1u)) {
+                if (createSwapChain(hwnd_, width_ > 0 ? width_ : 1u, height_ > 0 ? height_ : 1u,
+                                    reuseNormalTarget.Get())) {
                     createTargetBitmap();
                 }
+            } else if (reuseNormalTarget) {
+                reuseNormalTarget->SetRoot(nullptr);
             }
+        } else if (reuseNormalTarget) {
+            reuseNormalTarget->SetRoot(nullptr);
         }
     }
-    if (dcomp) dcomp->Commit();
+    if (dcomp && !dcompCommitPending_) dcomp->Commit();
 }
 
 void SurfaceD2D::commitCompositionUnderlay() {
+    // 帧绘制期间或交换链首帧尚未 Present 时，将 DComp Commit 延后到 Present() 后合批提交，
+    // 确保 UI punchHole 与底层 DComp Visual 严格同帧锁相，消除快速缩放/滚动时的 1 帧错位
+    if (inFrame_ || dcompCommitPending_) {
+        dcompCommitPending_ = true;
+        return;
+    }
     if (IDCompositionDevice* dcomp = renderer_.dcompDevice()) dcomp->Commit();
 }
 
@@ -758,6 +807,7 @@ Canvas& SurfaceD2D::beginFrame(Color clearColor) {
     invalidateBufferState(false);
     images_->beginFrame();
     rt_->BeginDraw();
+    inFrame_ = true;
     const float scale = dpi_ / 96.f;
     const Rect winDip{ 0.f, 0.f, static_cast<float>(width_) / scale, static_cast<float>(height_) / scale };
     // 超配交换链仅清屏与光栅化当前可见客户区，避免在大缓冲无用边缘区域浪费 GPU 带宽
@@ -909,6 +959,7 @@ Canvas& SurfaceD2D::beginPartialFrame(Color clearColor, const Rect* dirtyDip, si
 
     // 局部重绘跳过 images_->beginFrame()，避免误回收脏区外仍在屏幕上的图片缓存
     rt_->BeginDraw();
+    inFrame_ = true;
     partialFrameActive_ = true;
     frameClipPushed_ = false;
     partialPassClipPushed_ = false;
@@ -941,6 +992,7 @@ bool SurfaceD2D::endFrame(bool vsync) {
 }
 
 PresentResult SurfaceD2D::presentFrame(bool vsync) {
+    inFrame_ = false;
     const bool isPartial = partialFrameActive_;
     const bool popFrameClip = frameClipPushed_;
     const bool popPassClip = partialPassClipPushed_;
@@ -1069,9 +1121,13 @@ PresentResult SurfaceD2D::checkOccluded() {
 void SurfaceD2D::setGrayscaleText(bool grayscale) {
     if (grayscale == grayscale_) return;
     grayscale_ = grayscale;
-    // 文本抗锯齿模式在画布构造时确定，换模式即换画布（设备资源不变）
-    destroyCanvas();
-    if (rt_) canvas_ = createCanvasD2D(rt_.Get(), dpi_, grayscale_);
+    // 原地切换文本抗锯齿模式：保留画刷/几何/图标缓存及 DComp 挖洞状态，避免切明暗主题丢失 WebView2 合成通道
+    if (canvas_) {
+        setCanvasGrayscaleTextD2D(canvas_, grayscale_);
+    } else if (rt_) {
+        canvas_ = createCanvasD2D(rt_.Get(), dpi_, grayscale_);
+        if (canvas_ && topmostPremultiplied_) setCanvasCompositionPunchD2D(canvas_, true);
+    }
 }
 
 void SurfaceD2D::trim(bool aggressive) {

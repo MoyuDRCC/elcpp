@@ -151,9 +151,13 @@ public:
     // ---- 无 Airspace DirectComposition 合成宿主能力（不支持时默认回退 HWND 子窗模式） ----
     virtual bool isCompositionMode() const { return false; }
     virtual void setCornerRadius(float radiusDip) { (void)radiusDip; }
+    // 动态同步 WebView 默认底色（暗色模式下防止视口尺寸变更瞬间出现白帧闪烁；transparentBg=true 时忽略）
+    virtual void setDefaultBackgroundColor(Color color) { (void)color; }
     // 虚拟视口尺寸仿真（DirectComposition 模式下通过 GPU 矩阵缩放居中呈现，保持页面真实逻辑分辨率与截屏清晰度）
     virtual void setVirtualViewport(const WebViewVirtualViewport& vp) { (void)vp; }
     virtual WebViewVirtualViewport virtualViewport() const { return {}; }
+    // 动画过渡帧覆盖当前展示舞台矩形（nullptr 表示恢复 computeWebViewStageLayout 稳态计算）
+    virtual void setStageOverride(const WebViewStageLayout* stage) { (void)stage; }
     virtual bool forwardPointerEvent(const InputEvent& ev, const Rect& dipBounds, float dpiScale) {
         (void)ev;
         (void)dipBounds;
@@ -166,9 +170,10 @@ public:
         (void)dpiScale;
         return false;
     }
-    virtual void setFocusFromHost(bool focus, bool reverse = false) {
+    virtual void setFocusFromHost(bool focus, bool reverse = false, bool programmatic = false) {
         (void)focus;
         (void)reverse;
+        (void)programmatic;
     }
 };
 

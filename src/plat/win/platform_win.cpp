@@ -1067,7 +1067,48 @@ LRESULT Win32Platform::dispatch(elc::WindowContext& ctx, UINT msg, WPARAM wp, LP
         emitTextEvent(ctx, el::InputType::ImeEnd, std::wstring());
         *handled = false;
         return 0;
+    case WM_ACTIVATE: {
+        // 当键盘焦点位于内嵌子控件（如 WebView2）时，切走/切回顶层窗不会向宿主 hwnd 发 WM_KILLFOCUS/WM_SETFOCUS，在此兜底同步激活态
+        const bool activeNow = (LOWORD(wp) != WA_INACTIVE);
+        if (!activeNow) {
+            const HWND curFocus = GetFocus();
+            if (curFocus && IsChild(ctx.hwnd, curFocus)) {
+                ctx.pendingHighSurrogate = 0;
+                ctx.captureCount = 0;
+                if (GetCapture() == ctx.hwnd) {
+                    ctx.releasingCapture = true;
+                    ReleaseCapture();
+                    ctx.releasingCapture = false;
+                }
+                cancelComposition(ctx);
+                if (ctx.trackingLeave) {
+                    ctx.trackingLeave = false;
+                    el::InputEvent leaveEv{};
+                    leaveEv.type = el::InputType::PointerLeave;
+                    emit(ctx, leaveEv);
+                }
+                el::InputEvent ev{};
+                ev.type = el::InputType::FocusLost;
+                emit(ctx, ev);
+            }
+        } else {
+            const HWND curFocus = GetFocus();
+            if (curFocus && IsChild(ctx.hwnd, curFocus)) {
+                el::InputEvent ev{};
+                ev.type = el::InputType::FocusGained;
+                emit(ctx, ev);
+            }
+        }
+        *handled = false;
+        return 0;
+    }
     case WM_KILLFOCUS: {
+        const HWND nextFocus = reinterpret_cast<HWND>(wp);
+        if (nextFocus && IsChild(ctx.hwnd, nextFocus)) {
+            // 焦点移入内嵌子控件（如 WebView2 合成宿主）：顶层窗仍处于激活态，保留鼠标捕获与 PointerUp 派发链路
+            cancelComposition(ctx);
+            return 0;
+        }
         ctx.pendingHighSurrogate = 0;
         ctx.captureCount = 0;
         if (GetCapture() == ctx.hwnd) {
