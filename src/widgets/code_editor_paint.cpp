@@ -149,33 +149,23 @@ void drawCodeEditor(const void* raw, Canvas& c) {
     const float maxScrollY = std::max(0.f, totalH - codeArea.h);
     const double nowMs = editorMonotonicMs();
     if (st.hasTargetScrollY || st.hasTargetScrollX) {
-        const float dt = static_cast<float>(std::clamp(nowMs - st.lastScrollAnimMs, 1.0, 48.0));
-        st.lastScrollAnimMs = nowMs;
-        const float k = 1.f - std::exp(-dt / 36.f);
+        const float dt = st.lastScrollAnimMs > 0.0
+                             ? static_cast<float>(std::clamp(nowMs - st.lastScrollAnimMs, 1.0, 48.0))
+                             : 16.f;
+        const float dtSec = dt / 1000.f;
         bool keepTick = false;
         if (st.hasTargetScrollY) {
-            st.targetScrollY = std::clamp(st.targetScrollY, 0.f, maxScrollY);
-            const float diffY = st.targetScrollY - st.scrollY;
-            if (std::abs(diffY) <= 0.45f) {
-                st.scrollY = st.targetScrollY;
-                st.hasTargetScrollY = false;
-            } else {
-                st.scrollY += diffY * k;
-                keepTick = true;
-            }
+            st.hasTargetScrollY = stepSmoothScroll(st.scrollY, st.scrollVelY, st.targetScrollY, maxScrollY, dtSec);
+            if (st.hasTargetScrollY) keepTick = true;
             if (st.onScrollYChangedInternal) st.onScrollYChangedInternal(st.scrollY);
             if (st.peekLine > 0 && st.peekHeight > 0.f) requestCompose();
         }
         if (st.hasTargetScrollX) {
-            const float diffX = st.targetScrollX - st.scrollX;
-            if (std::abs(diffX) <= 0.45f) {
-                st.scrollX = st.targetScrollX;
-                st.hasTargetScrollX = false;
-            } else {
-                st.scrollX += diffX * k;
-                keepTick = true;
-            }
+            const float maxScrollX = std::max(0.f, st.maxContentWidth + kEditorCodePadLeft + 48.f - codeArea.w);
+            st.hasTargetScrollX = stepSmoothScroll(st.scrollX, st.scrollVelX, st.targetScrollX, maxScrollX, dtSec);
+            if (st.hasTargetScrollX) keepTick = true;
         }
+        st.lastScrollAnimMs = keepTick ? nowMs : 0.0;
         if (keepTick) requestPaintFrame();
     }
     st.scrollY = std::clamp(st.scrollY, 0.f, maxScrollY);

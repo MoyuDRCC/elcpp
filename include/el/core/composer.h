@@ -203,9 +203,9 @@ uint32_t focusedNodeId();
 void requestFocusById(uint32_t id, bool keyboard = false);
 float nodeScrollOffset(NodeRef ref);          // 滚动容器当前偏移（双轴时为纵向偏移）；非滚动节点返回 0
 float nodeScrollMaxOffset(NodeRef ref);       // 滚动容器当前最大可滚偏移；非滚动节点返回 0
-void setScrollOffset(NodeRef ref, float offset);  // 设置滚动偏移（内部按内容范围钳制）
+void setScrollOffset(NodeRef ref, float offset, bool smooth = false);  // 设置滚动偏移（smooth=true 时非受控容器平滑过渡）
 float nodeScrollOffsetX(NodeRef ref);         // 双轴或横向滚动容器当前横向偏移
-void setScrollOffsetX(NodeRef ref, float offset); // 设置横向滚动偏移（内部按内容范围钳制）
+void setScrollOffsetX(NodeRef ref, float offset, bool smooth = false); // 设置横向滚动偏移（内部按内容范围钳制）
 
 // ---- 发射 ----
 NodeRef Emit(const EmitSpec& spec, Modifier m = {}, Slot content = {});

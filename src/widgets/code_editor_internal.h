@@ -2,6 +2,7 @@
 #pragma once
 
 #include "code_scrollbar.h"
+#include "el/core/animation.h"
 #include "el/widgets/code_editor.h"
 
 #include <algorithm>
@@ -275,6 +276,8 @@ struct CodeEditorViewState {
     float scrollY = 0.f;
     float targetScrollX = 0.f;
     float targetScrollY = 0.f;
+    float scrollVelX = 0.f;
+    float scrollVelY = 0.f;
     bool hasTargetScrollX = false;
     bool hasTargetScrollY = false;
     double lastScrollAnimMs = 0.0;

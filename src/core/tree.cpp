@@ -203,10 +203,12 @@ bool applyElement(Node& n, Element& e, bool created, bool suppressTransitions, b
         sc.requestEpoch = 0;
         if (sc.spec.offset >= 0.f) {
             sc.offset = sc.spec.offset;
+            sc.velocity = 0.f;
             sc.animating = false;
         }
         if (sc.spec.bothAxes && sc.spec.offsetX >= 0.f) {
             sc.offsetX = sc.spec.offsetX;
+            sc.velocityX = 0.f;
             sc.animatingX = false;
         }
     } else if (n.ext && n.ext->scroll) {

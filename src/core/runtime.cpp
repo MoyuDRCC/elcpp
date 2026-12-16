@@ -1263,11 +1263,10 @@ void View::tick() {
 }
 
 void View::advanceTransitions(double nowMs) {
-    // 指数阻尼平滑逼近：帧率无关（60/120/144/240Hz 一致手感），收敛后立即停止请求帧
+    // 帧率无关过渡时钟：空闲结束后归零 lastTransitionMs_，避免静置唤醒首帧吃到 48ms 上限跳变
     const float dt = lastTransitionMs_ > 0.0
                          ? static_cast<float>(std::clamp(nowMs - lastTransitionMs_, 1.0, 48.0))
                          : 16.f;
-    lastTransitionMs_ = nowMs;
 
     bool running = false;
     bool anyScrolled = false;
@@ -1392,17 +1391,16 @@ void View::advanceTransitions(double nowMs) {
         if (n.layout == LayoutKind::Scroll) {
             if (ScrollExt* sc = n.scrollExt()) {
                 bool nodeScrolled = false;
-                // 非受控容器平滑滚动：按真实 dt 追赶滚轮目标偏移（纵轴/主轴）
+                const float dtSec = dt / 1000.f;
+                // 非受控容器平滑滚动：临界阻尼弹簧按真实 dt 追随目标偏移（纵轴/主轴）
                 if (sc->animating && sc->spec.offset < 0.f) {
                     const float prevOffset = sc->offset;
-                    const float diff = sc->target - sc->offset;
-                    if (std::fabs(diff) <= 0.3f) {
-                        sc->offset = sc->target;
-                        sc->animating = false;
-                    } else {
-                        sc->offset += diff * (1.f - std::exp(-dt / 42.f));
-                        running = true;
-                    }
+                    const bool vertical = sc->spec.bothAxes || sc->spec.axis == Orientation::Vertical;
+                    const float vp = vertical ? std::max(0.f, n.abs.h - n.mod.pad.vertical() - sc->reservedGutterH)
+                                              : std::max(0.f, n.abs.w - n.mod.pad.horizontal() - sc->reservedGutterV);
+                    const float maxOffset = std::max(0.f, sc->spec.contentExtent - vp);
+                    sc->animating = stepSmoothScroll(sc->offset, sc->velocity, sc->target, maxOffset, dtSec);
+                    if (sc->animating) running = true;
                     nodeScrolled = true;
                     if (sc->offset != prevOffset && sc->spec.onOffsetObserved) {
                         observedScrolls.emplace_back(sc->spec.onOffsetObserved, sc->offset);
@@ -1410,14 +1408,10 @@ void View::advanceTransitions(double nowMs) {
                 }
                 // 双轴横向平滑滚动
                 if (sc->spec.bothAxes && sc->animatingX && sc->spec.offsetX < 0.f) {
-                    const float diffX = sc->targetX - sc->offsetX;
-                    if (std::fabs(diffX) <= 0.3f) {
-                        sc->offsetX = sc->targetX;
-                        sc->animatingX = false;
-                    } else {
-                        sc->offsetX += diffX * (1.f - std::exp(-dt / 42.f));
-                        running = true;
-                    }
+                    const float vpX = std::max(0.f, n.abs.w - n.mod.pad.horizontal() - sc->reservedGutterV);
+                    const float maxOffsetX = std::max(0.f, sc->spec.contentExtentX - vpX);
+                    sc->animatingX = stepSmoothScroll(sc->offsetX, sc->velocityX, sc->targetX, maxOffsetX, dtSec);
+                    if (sc->animatingX) running = true;
                     nodeScrolled = true;
                 }
                 if (nodeScrolled) {
@@ -1493,9 +1487,11 @@ void View::advanceTransitions(double nowMs) {
     }
 
     if (running) {
+        lastTransitionMs_ = nowMs;
         if (window_) window_->requestFrame();
-    } else if (soonestWakeMs > 0.0) {
-        if (window_) window_->requestFrameAt(soonestWakeMs / 1000.0);
+    } else {
+        lastTransitionMs_ = 0.0;
+        if (soonestWakeMs > 0.0 && window_) window_->requestFrameAt(soonestWakeMs / 1000.0);
     }
 }
 
@@ -1800,10 +1796,10 @@ float nodeScrollMaxOffset(NodeRef ref) {
     return std::max(0.f, sc->spec.contentExtent - vp);
 }
 
-void setScrollOffset(NodeRef ref, float offset) {
+void setScrollOffset(NodeRef ref, float offset, bool smooth) {
     detail::View* view = detail::currentViewOrNull();
     if (!view) return;   // NodeRef 只在所属窗口的帧/事件里有效
-    if (detail::Node* node = nodeById(ref)) view->applyScrollOffset(*node, offset);
+    if (detail::Node* node = nodeById(ref)) view->applyScrollOffset(*node, offset, smooth);
 }
 
 float nodeScrollOffsetX(NodeRef ref) {
@@ -1817,13 +1813,13 @@ float nodeScrollOffsetX(NodeRef ref) {
     return 0.f;
 }
 
-void setScrollOffsetX(NodeRef ref, float offset) {
+void setScrollOffsetX(NodeRef ref, float offset, bool smooth) {
     detail::View* view = detail::currentViewOrNull();
     if (!view) return;
     if (detail::Node* node = nodeById(ref)) {
         if (const detail::ScrollExt* sc = node->scrollExt()) {
-            if (sc->spec.bothAxes) view->applyScrollOffsetX(*node, offset);
-            else if (sc->spec.axis == Orientation::Horizontal) view->applyScrollOffset(*node, offset);
+            if (sc->spec.bothAxes) view->applyScrollOffsetX(*node, offset, smooth);
+            else if (sc->spec.axis == Orientation::Horizontal) view->applyScrollOffset(*node, offset, smooth);
         }
     }
 }

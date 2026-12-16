@@ -47,9 +47,11 @@ inline constexpr uint32_t kDefaultNodeFlags = kNodeHitTestable | kNodeAutoCaretB
 struct ScrollExt {
     ScrollSpec spec;
     float offset = 0.f;
-    float target = 0.f;            // 平滑滚轮目标偏移（纵轴/主轴）
+    float target = 0.f;            // 平滑滚动目标偏移（纵轴/主轴）
+    float velocity = 0.f;          // 临界阻尼弹簧速度（DIP/s）
     float offsetX = 0.f;           // 双轴滚动时的横向偏移
     float targetX = 0.f;
+    float velocityX = 0.f;         // 横向弹簧速度（DIP/s）
     float prevAbsOffset = 0.f;     // 上一次绝对坐标传播时的滚动偏移（用于屏蔽滚屏触发误 FLIP）
     float prevAbsOffsetX = 0.f;
     bool hasPrevAbsOffset = false;

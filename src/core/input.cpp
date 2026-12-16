@@ -365,12 +365,9 @@ void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
                 applyScrollOffsetX(n, next);
                 return true;
             }
-            const bool sameDir = sc->animatingX && ((sc->targetX - sc->offsetX) * delta >= 0.f);
-            const float base = sameDir ? sc->targetX : sc->offsetX;
-            const float next = std::clamp(base + delta, 0.f, maxOffset);
-            if (next == base && !sc->animatingX) return false;
-            sc->targetX = next;
-            sc->animatingX = true;
+            if (!pushSmoothScrollDelta(sc->offsetX, delta, maxOffset, sc->targetX, sc->velocityX, sc->animatingX)) {
+                return false;
+            }
             sc->barLastActiveMsX = animationNowMs();
             dirtyScroll(n);
             return true;
@@ -415,12 +412,9 @@ void View::scrollBy(Node* from, float linesY, float linesX, bool shift) {
             applyScrollOffset(n, next);
             return true;
         }
-        const bool sameDir = sc->animating && ((sc->target - sc->offset) * delta >= 0.f);
-        const float base = sameDir ? sc->target : sc->offset;
-        const float next = std::clamp(base + delta, 0.f, maxOffset);
-        if (next == base && !sc->animating) return false;
-        sc->target = next;
-        sc->animating = true;
+        if (!pushSmoothScrollDelta(sc->offset, delta, maxOffset, sc->target, sc->velocity, sc->animating)) {
+            return false;
+        }
         sc->barLastActiveMs = animationNowMs();
         dirtyScroll(n);
         return true;
@@ -498,8 +492,8 @@ void View::beginControlledScrollRequest(Node& n) {
     if (window_) window_->requestFrame();
 }
 
-// 写入滚动偏移：受控容器回调 onScroll 由业务保存，非受控直接改节点并同步子树绝对坐标
-void View::applyScrollOffset(Node& n, float value) {
+// 写入滚动偏移：受控容器回调 onScroll 由业务保存，非受控支持同步落位或临界阻尼平滑过渡
+void View::applyScrollOffset(Node& n, float value, bool smooth) {
     ScrollExt* sc = n.scrollExt();
     if (!sc) return;
     const float maxOffset = std::max(0.f, sc->spec.contentExtent - viewportExtent(n));
@@ -513,7 +507,15 @@ void View::applyScrollOffset(Node& n, float value) {
         }
         return;
     }
+    if (smooth && !isReducedMotion()) {
+        if (setSmoothScrollTarget(sc->offset, next, maxOffset, sc->target, sc->velocity, sc->animating)) {
+            if (!overlays_.empty() || !nativeSurfaces_.empty() || hasVisibleRootFocusRing()) markPaintDirty();
+            else markNodePaintDirty(n, n.abs, 8.f);
+            return;
+        }
+    }
     sc->target = next;
+    sc->velocity = 0.f;
     sc->animating = false;
     if (next == sc->offset) return;
     sc->offset = next;
@@ -530,7 +532,7 @@ void View::applyScrollOffset(Node& n, float value) {
     }
 }
 
-void View::applyScrollOffsetX(Node& n, float value) {
+void View::applyScrollOffsetX(Node& n, float value, bool smooth) {
     ScrollExt* sc = n.scrollExt();
     if (!sc) return;
     const float maxOffset = std::max(0.f, sc->spec.contentExtentX - viewportExtentX(n));
@@ -544,7 +546,15 @@ void View::applyScrollOffsetX(Node& n, float value) {
         }
         return;
     }
+    if (smooth && !isReducedMotion()) {
+        if (setSmoothScrollTarget(sc->offsetX, next, maxOffset, sc->targetX, sc->velocityX, sc->animatingX)) {
+            if (!overlays_.empty() || !nativeSurfaces_.empty() || hasVisibleRootFocusRing()) markPaintDirty();
+            else markNodePaintDirty(n, n.abs, 8.f);
+            return;
+        }
+    }
     sc->targetX = next;
+    sc->velocityX = 0.f;
     sc->animatingX = false;
     if (next == sc->offsetX) return;
     sc->offsetX = next;
@@ -574,12 +584,18 @@ void View::beginScrollBarPress(Node* bar, bool horizontal, Point p) {
     const float thumbEnd = vertical ? thumb.bottom() : thumb.right();
 
     if (axis < thumbStart || axis > thumbEnd) {
-        // 按在轨道空白：朝点击方向翻一屏（视口的 90%，留一点上下文）
+        // 按在轨道空白：朝点击方向翻一屏（视口的 90%，留一点上下文），非受控容器平滑过渡
         const float dir = axis < thumbStart ? -1.f : 1.f;
         if (useDualX) {
-            applyScrollOffsetX(*bar, inputScrollOffset(*bar, true, scrollInputEpoch_) + dir * viewportExtentX(*bar) * 0.9f);
+            const float base = (sc->spec.offsetX < 0.f && sc->animatingX && (sc->targetX - sc->offsetX) * dir >= 0.f)
+                                   ? sc->targetX
+                                   : inputScrollOffset(*bar, true, scrollInputEpoch_);
+            applyScrollOffsetX(*bar, base + dir * viewportExtentX(*bar) * 0.9f, true);
         } else {
-            applyScrollOffset(*bar, inputScrollOffset(*bar, false, scrollInputEpoch_) + dir * viewportExtent(*bar) * 0.9f);
+            const float base = (sc->spec.offset < 0.f && sc->animating && (sc->target - sc->offset) * dir >= 0.f)
+                                   ? sc->target
+                                   : inputScrollOffset(*bar, false, scrollInputEpoch_);
+            applyScrollOffset(*bar, base + dir * viewportExtent(*bar) * 0.9f, true);
         }
         return;
     }

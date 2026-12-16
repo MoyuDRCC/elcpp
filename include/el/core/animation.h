@@ -111,6 +111,7 @@ struct SpringSpec {
     static SpringSpec gentle() { return fromResponse(0.36f, 0.90f); }          // 弹窗/抽屉/轮播/聚光灯：从容优雅
     static SpringSpec bouncy() { return fromResponse(0.30f, 0.66f); }          // 勾选/星标/徽章：轻快微弹
     static SpringSpec smooth() { return fromResponse(0.32f, 1.0f); }           // 零过冲临界阻尼
+    static SpringSpec scroll() { return fromResponse(0.23f, 1.0f, 0.35f, 12.f); }  // 桌面滚轮/锚点平滑滚动（DIP 量纲）
     static SpringSpec wobbly() { return fromResponse(0.42f, 0.52f); }          // 明显弹性（演示与强调）
 };
 
@@ -125,6 +126,62 @@ struct SpringState {
     // 解析推进一步（dtSec 单位秒），返回是否仍在运动中
     bool step(float target, const SpringSpec& spec, float dtSec);
 };
+
+// 平滑滚动统一数值内核（临界阻尼弹簧，供核心 Scroll / VirtualList / CodeEditor 共享一致手感）：
+// 叠加滚轮增量：同向连拨保速加速，反向立即清速折返防过冲；返回本次是否有效消费
+inline bool pushSmoothScrollDelta(float current, float delta, float maxOffset,
+                                  float& target, float& velocity, bool& active) {
+    const bool sameDir = active && ((target - current) * delta >= 0.f);
+    const float base = sameDir ? target : current;
+    if (!sameDir) velocity = 0.f;
+    const float next = std::clamp(base + delta, 0.f, maxOffset);
+    if (std::fabs(next - current) <= 0.01f) {
+        if (!active) return false;
+        target = next;
+        return std::fabs(velocity) > 0.f;
+    }
+    target = next;
+    active = true;
+    return true;
+}
+
+// 设定绝对平滑目标（锚点跳转/轨道翻屏等）：同向保速，反向清速；已在目标处返回 false
+inline bool setSmoothScrollTarget(float current, float desiredTarget, float maxOffset,
+                                  float& target, float& velocity, bool& active) {
+    const float next = std::clamp(desiredTarget, 0.f, maxOffset);
+    if (std::fabs(next - current) <= 0.35f) {
+        target = next;
+        velocity = 0.f;
+        active = false;
+        return false;
+    }
+    const bool sameDir = active && ((target - current) * (next - current) > 0.f);
+    if (!sameDir) velocity = 0.f;
+    target = next;
+    active = true;
+    return true;
+}
+
+// 推进一步临界阻尼滚动：自动处理边界钳制与触边清速停稳；返回是否仍需续帧
+inline bool stepSmoothScroll(float& offset, float& velocity, float target, float maxOffset,
+                             float dtSec, const SpringSpec& spec = SpringSpec::scroll()) {
+    const float clampedTarget = std::clamp(target, 0.f, maxOffset);
+    SpringState st{ offset, velocity };
+    const bool moving = st.step(clampedTarget, spec, dtSec);
+    if (st.value <= 0.f && clampedTarget <= 0.f) {
+        offset = 0.f;
+        velocity = 0.f;
+        return false;
+    }
+    if (st.value >= maxOffset && clampedTarget >= maxOffset) {
+        offset = maxOffset;
+        velocity = 0.f;
+        return false;
+    }
+    offset = std::clamp(st.value, 0.f, maxOffset);
+    velocity = (offset != st.value) ? 0.f : (moving ? st.velocity : 0.f);
+    return moving;
+}
 
 // ---- 动画循环与关键帧 ----
 enum class RepeatMode : uint8_t { Once, Loop, PingPong };

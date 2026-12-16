@@ -696,7 +696,10 @@ Size measureScroll(Node& n, const Constraints& parent) {
         sc.target = std::clamp(sc.target, 0.f, maxOff);
         if (clamped != sc.offset) {
             sc.offset = clamped;
-            if (sc.offset == sc.target) sc.animating = false;
+            if (sc.offset == sc.target) {
+                sc.animating = false;
+                sc.velocity = 0.f;
+            }
             if (sc.spec.onOffsetObserved) {
                 recordLayoutScrollObserve(&n, sc.spec.onOffsetObserved, clamped);
             }
@@ -709,7 +712,10 @@ Size measureScroll(Node& n, const Constraints& parent) {
         sc.targetX = std::clamp(sc.targetX, 0.f, maxOffX);
         if (clampedX != sc.offsetX) {
             sc.offsetX = clampedX;
-            if (sc.offsetX == sc.targetX) sc.animatingX = false;
+            if (sc.offsetX == sc.targetX) {
+                sc.animatingX = false;
+                sc.velocityX = 0.f;
+            }
         }
     }
     return { w, h };

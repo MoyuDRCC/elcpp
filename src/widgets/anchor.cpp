@@ -190,7 +190,7 @@ void AnchorNav(const AnchorNavProps& props, Modifier m) {
             auto jump = [target, scroll, onPick, i, offset] {
                 float top = 0.f;
                 if (!anchorScrollTarget(target, scroll, offset, &top)) return;
-                setScrollOffset(scroll, top);
+                setScrollOffset(scroll, top, true);
                 if (onPick) onPick(static_cast<int>(i));
             };
             Semantics itemSem;

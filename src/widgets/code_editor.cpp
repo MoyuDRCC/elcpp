@@ -40,8 +40,11 @@ void CodeEditor(const CodeEditorProps& props, Modifier m) {
             st->scrollY = 0.f;
             st->targetScrollX = 0.f;
             st->targetScrollY = 0.f;
+            st->scrollVelX = 0.f;
+            st->scrollVelY = 0.f;
             st->hasTargetScrollX = false;
             st->hasTargetScrollY = false;
+            st->lastScrollAnimMs = 0.0;
             st->caretDrawX = -1.f;
             st->caretDrawY = -1.f;
         }
@@ -281,32 +284,36 @@ void CodeEditor(const CodeEditorProps& props, Modifier m) {
                     return true;
                 }
                 const float step = e.wheel * st->lineHeight * 3.f;
+                const bool useSmooth = st->smoothScrolling && !isReducedMotion() && std::fabs(e.wheel) >= 0.85f;
+                const bool wasAnimating = st->hasTargetScrollX || st->hasTargetScrollY;
                 if (e.shift && !st->wordWrap) {
                     const float maxX =
                         std::max(0.f, st->maxContentWidth + detail::kEditorCodePadLeft + 48.f - st->lastCodeArea.w);
-                    if (st->smoothScrolling) {
-                        const float baseX = st->hasTargetScrollX ? st->targetScrollX : st->scrollX;
-                        st->targetScrollX = std::clamp(baseX - step, 0.f, maxX);
-                        st->hasTargetScrollX = true;
-                        st->lastScrollAnimMs = detail::editorMonotonicMs();
-                        requestPaintFrame();
+                    if (useSmooth) {
+                        if (pushSmoothScrollDelta(st->scrollX, -step, maxX, st->targetScrollX, st->scrollVelX,
+                                                  st->hasTargetScrollX)) {
+                            if (!wasAnimating) st->lastScrollAnimMs = 0.0;
+                            requestPaintFrame();
+                        }
                     } else {
                         st->scrollX = std::clamp(st->scrollX - step, 0.f, maxX);
                         st->targetScrollX = st->scrollX;
+                        st->scrollVelX = 0.f;
                         st->hasTargetScrollX = false;
                     }
                 } else {
                     const float totalH = st->heightMap.totalHeight() + detail::kEditorPadY * 2.f;
                     const float maxY = std::max(0.f, totalH - st->lastCodeArea.h);
-                    if (st->smoothScrolling) {
-                        const float baseY = st->hasTargetScrollY ? st->targetScrollY : st->scrollY;
-                        st->targetScrollY = std::clamp(baseY - step, 0.f, maxY);
-                        st->hasTargetScrollY = true;
-                        st->lastScrollAnimMs = detail::editorMonotonicMs();
-                        requestPaintFrame();
+                    if (useSmooth) {
+                        if (pushSmoothScrollDelta(st->scrollY, -step, maxY, st->targetScrollY, st->scrollVelY,
+                                                  st->hasTargetScrollY)) {
+                            if (!wasAnimating) st->lastScrollAnimMs = 0.0;
+                            requestPaintFrame();
+                        }
                     } else {
                         st->scrollY = std::clamp(st->scrollY - step, 0.f, maxY);
                         st->targetScrollY = st->scrollY;
+                        st->scrollVelY = 0.f;
                         st->hasTargetScrollY = false;
                         if (st->onScrollYChangedInternal) st->onScrollYChangedInternal(st->scrollY);
                     }
@@ -406,6 +413,7 @@ void CodeEditor(const CodeEditorProps& props, Modifier m) {
                         (absPos.y - st->lastMinimapRect.y) / std::max(1.f, st->lastMinimapRect.h), 0.f, 1.f);
                     st->scrollY = ratio * maxScroll;
                     st->targetScrollY = st->scrollY;
+                    st->scrollVelY = 0.f;
                     st->hasTargetScrollY = false;
                     if (st->peekLine > 0 && st->peekHeight > 0.f) requestCompose();
                     requestRedraw();
@@ -616,6 +624,7 @@ void CodeEditor(const CodeEditorProps& props, Modifier m) {
                         (absPos.y - st->lastMinimapRect.y) / std::max(1.f, st->lastMinimapRect.h), 0.f, 1.f);
                     st->scrollY = ratio * maxScroll;
                     st->targetScrollY = st->scrollY;
+                    st->scrollVelY = 0.f;
                     st->hasTargetScrollY = false;
                     if (st->peekLine > 0 && st->peekHeight > 0.f) requestCompose();
                     requestRedraw();
@@ -628,6 +637,7 @@ void CodeEditor(const CodeEditorProps& props, Modifier m) {
                     const float maxScroll = std::max(0.f, totalH - st->lastCodeArea.h);
                     st->vBar.updateDrag(absPos, true, std::max(1.f, st->lastCodeArea.h - 8.f), st->scrollY, maxScroll);
                     st->targetScrollY = st->scrollY;
+                    st->scrollVelY = 0.f;
                     st->hasTargetScrollY = false;
                     if (st->onScrollYChangedInternal) st->onScrollYChangedInternal(st->scrollY);
                     if (st->peekLine > 0 && st->peekHeight > 0.f) requestCompose();
@@ -641,6 +651,7 @@ void CodeEditor(const CodeEditorProps& props, Modifier m) {
                     const float maxScroll = std::max(0.f, totalW - st->lastCodeArea.w);
                     st->hBar.updateDrag(absPos, false, std::max(1.f, st->lastCodeArea.w - 16.f), st->scrollX, maxScroll);
                     st->targetScrollX = st->scrollX;
+                    st->scrollVelX = 0.f;
                     st->hasTargetScrollX = false;
                     requestRedraw();
                     e.stop();

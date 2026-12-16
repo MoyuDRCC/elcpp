@@ -774,8 +774,11 @@ void ensurePrimaryCaretVisible(CodeEditorViewState& st) {
     }
     st.targetScrollY = st.scrollY;
     st.targetScrollX = st.scrollX;
+    st.scrollVelY = 0.f;
+    st.scrollVelX = 0.f;
     st.hasTargetScrollY = false;
     st.hasTargetScrollX = false;
+    st.lastScrollAnimMs = 0.0;
     syncEditorImePosition(st);
 }
 
@@ -796,14 +799,15 @@ void scrollEditorToLine(CodeEditorViewState& st, size_t oneBasedLine, bool cente
     const float destY = (center && st.lastCodeArea.h > st.lineHeight * 2.f)
                             ? std::clamp(targetY - st.lastCodeArea.h * 0.35f, 0.f, maxScroll)
                             : std::clamp(targetY, 0.f, maxScroll);
-    if (st.smoothScrolling && st.lastCodeArea.h > st.lineHeight * 2.f && std::abs(destY - st.scrollY) > 1.f) {
-        st.targetScrollY = destY;
-        st.hasTargetScrollY = true;
-        st.lastScrollAnimMs = editorMonotonicMs();
+    const bool wasAnimating = st.hasTargetScrollY || st.hasTargetScrollX;
+    if (st.smoothScrolling && !isReducedMotion() && st.lastCodeArea.h > st.lineHeight * 2.f &&
+        setSmoothScrollTarget(st.scrollY, destY, maxScroll, st.targetScrollY, st.scrollVelY, st.hasTargetScrollY)) {
+        if (!wasAnimating) st.lastScrollAnimMs = 0.0;
         requestPaintFrame();
     } else {
         st.scrollY = destY;
         st.targetScrollY = destY;
+        st.scrollVelY = 0.f;
         st.hasTargetScrollY = false;
         if (st.onScrollYChangedInternal) st.onScrollYChangedInternal(st.scrollY);
     }

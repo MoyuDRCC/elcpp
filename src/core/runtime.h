@@ -62,9 +62,9 @@ public:
     // 裁剪窗口图形/文本及已注册组件缓存（aggressive=false 仅收冷项，不使热缓存失效）
     void trimCaches(bool aggressive = false);
 
-    // 滚动偏移：内部交互与 setScrollOffset 共用同一套钳制规则
-    void applyScrollOffset(Node& n, float value);
-    void applyScrollOffsetX(Node& n, float value);
+    // 滚动偏移：内部交互与 setScrollOffset 共用同一套钳制与平滑规则
+    void applyScrollOffset(Node& n, float value, bool smooth = false);
+    void applyScrollOffsetX(Node& n, float value, bool smooth = false);
 
     // 跨线程投递通道（由 App 装配时注入，关窗与退出自动失效）
     void setPostChannel(std::shared_ptr<detail::PostChannel> ch) { postChannel_ = std::move(ch); }

@@ -91,11 +91,12 @@ struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
     std::optional<size_t> anchorTargetIndex;
     float anchorTopInset = 0.f;
 
-    // 离散鼠标滚轮平滑惯性通道（帧率无关指数追随；触控板微增量与滚动条拖拽直通 1:1）
+    // 离散鼠标滚轮平滑惯性通道（临界阻尼弹簧，与核心 Scroll 统一手感；触控板微增量与滚动条拖拽直通 1:1）
     bool wheelActive = false;
     bool wheelStepped = false;
     bool wheelFrameQueued = false;
     float wheelTarget = 0.f;
+    float wheelVelocity = 0.f;
     double wheelLastStepMs = 0.0;
 
     // 命令式平滑滚动通道（EaseOutCubic，遇手动滚轮/拖拽立即中断）
@@ -149,6 +150,7 @@ struct VirtualListCtx : std::enable_shared_from_this<VirtualListCtx> {
         stickChaseActive = false;
         wheelActive = false;
         wheelStepped = false;
+        wheelVelocity = 0.f;
     }
 
     void setStickingInternal(bool next) {
@@ -615,36 +617,26 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
         if (controlled) ctx.scheduleControlledScroll(rawScroll);
         else offset.mutate() = rawScroll;
     } else if (ctx.wheelActive && !controlled) {
-        // 离散鼠标滚轮平滑追随：首帧即走一拍零启动延迟，后续按真实 dt 指数平滑逼近目标（60/120/144Hz 一致手感）
+        // 离散鼠标滚轮平滑追随：临界阻尼弹簧与核心 Scroll 统一手感（首帧零启动延迟，60/120/144Hz 一致）
         const float dest = (ctx.stickToBottom && ctx.sticking) ? maxS : std::clamp(ctx.wheelTarget, 0.f, maxS);
         ctx.wheelTarget = dest;
-        const float diff = dest - rawScroll;
-        if (std::fabs(diff) <= 0.4f) {
-            rawScroll = dest;
-            ctx.wheelActive = false;
+        const double nowMs = animationNowMs();
+        const double rawDt = nowMs - ctx.wheelLastStepMs;
+        if (!ctx.wheelStepped || rawDt >= 0.5) {
+            const float dtSec = static_cast<float>(ctx.wheelStepped ? std::clamp(rawDt, 1.0, 48.0) : 16.0) / 1000.f;
+            ctx.wheelStepped = true;
+            ctx.wheelLastStepMs = nowMs;
+            ctx.wheelActive = stepSmoothScroll(rawScroll, ctx.wheelVelocity, dest, maxS, dtSec);
+        }
+        if (!ctx.wheelActive) {
             ctx.wheelStepped = false;
-        } else {
-            const double nowMs = animationNowMs();
-            const double rawDt = nowMs - ctx.wheelLastStepMs;
-            if (!ctx.wheelStepped || rawDt >= 0.5) {
-                const double dtMs = ctx.wheelStepped ? std::clamp(rawDt, 1.0, 50.0) : 16.0;
-                ctx.wheelStepped = true;
-                ctx.wheelLastStepMs = nowMs;
-                constexpr float kWheelSmoothTauMs = 42.f;
-                const float factor = 1.f - std::exp(-static_cast<float>(dtMs) / kWheelSmoothTauMs);
-                rawScroll += diff * factor;
-            }
-            if (std::fabs(dest - rawScroll) <= 0.4f) {
-                rawScroll = dest;
-                ctx.wheelActive = false;
-                ctx.wheelStepped = false;
-            } else if (!ctx.wheelFrameQueued) {
-                ctx.wheelFrameQueued = true;
-                detail::postAfterLayout(mountedAction(ctx.weak_from_this(), [](VirtualListCtx& live) {
-                    live.wheelFrameQueued = false;
-                    if (live.wheelActive) live.measureRev.touch();
-                }));
-            }
+            ctx.wheelVelocity = 0.f;
+        } else if (!ctx.wheelFrameQueued) {
+            ctx.wheelFrameQueued = true;
+            detail::postAfterLayout(mountedAction(ctx.weak_from_this(), [](VirtualListCtx& live) {
+                live.wheelFrameQueued = false;
+                if (live.wheelActive) live.measureRev.touch();
+            }));
         }
         offset.mutate() = rawScroll;
     } else if (ctx.anchorTargetIndex && *ctx.anchorTargetIndex < ctx.count) {
@@ -838,13 +830,13 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
                 live->writeScroll(next);
                 return true;
             }
-            // 离散鼠标滚轮：同向连拨叠加目标实现平滑加速，反向立即从当前位点折返避免拖尾
-            const bool sameDir = live->wheelActive && ((live->wheelTarget - cur) * deltaDip >= 0.f);
-            const float base = sameDir ? live->wheelTarget : cur;
-            const float nextTarget = std::clamp(base + deltaDip, 0.f, maxNow);
-            if (std::fabs(nextTarget - cur) < 0.01f && !live->wheelActive) return false;
-
+            // 离散鼠标滚轮：同向连拨叠加目标并保速加速，反向立即清速折返避免过冲
             const bool wasActive = live->wheelActive;
+            float nextTarget = live->wheelTarget;
+            float nextVel = live->wheelVelocity;
+            bool nextActive = live->wheelActive;
+            if (!pushSmoothScrollDelta(cur, deltaDip, maxNow, nextTarget, nextVel, nextActive)) return false;
+
             live->smoothActive = false;
             live->smoothToEnd = false;
             live->smoothTargetIndex.reset();
@@ -862,7 +854,8 @@ void VirtualList(const VirtualListProps& props, Modifier m) {
                 }
             }
             live->wheelTarget = nextTarget;
-            live->wheelActive = true;
+            live->wheelVelocity = nextVel;
+            live->wheelActive = nextActive;
             if (!wasActive) {
                 live->wheelStepped = false;
                 live->wheelLastStepMs = animationNowMs();
