@@ -1,5 +1,5 @@
 // 组件规范 · IDE 深度交互扩展套件：
-// 1) RichText 行内富文本（多色 ANSI / 圆角高亮胶囊 / 超链接点击 / 折行与省略）；
+// 1) RichText 行内富文本（多色 ANSI / 圆角高亮胶囊 / 超链接与键盘聚焦 / 文本选择复制 / 折行与省略）；
 // 2) Tree 过滤命中子串高亮、节点自定义前景色与键盘导航/激活；
 // 3) Table 行拖拽重排（insertBeforeRow 语义）与键盘行导航；
 // 4) CodeEditor 意图/快速修复灯泡（零抖动槽位）与 CodeEditableDiffView 多动作 Hunk 按钮；
@@ -21,7 +21,7 @@ namespace {
 // ---------------- 示例 1：RichText 行内富文本 ----------------
 
 void demoRichTextShowcase() {
-    auto clickedLink = UseState<std::wstring>(L"点击下方彩色文件路径链接查看回调结果");
+    auto clickedLink = UseState<std::wstring>(L"拖选文本 Ctrl+C 复制；Tab 聚焦链接后 Enter 激活");
     const bool dark = Theme::current().dark();
     const Color metaFg = dark ? Color(0xFF94A3B8u) : Color(0xFF64748Bu);
     const Color symFg = dark ? Color(0xFFFDE68Au) : Color(0xFFB45309u);
@@ -55,6 +55,22 @@ void demoRichTextShowcase() {
         { L"单行省略验证：", dark ? Color(0xFFF59E0Bu) : Color(0xFFB45309u), Color(0u), true },
         { L"这是一个超长行内富文本片段，用于演示 wrap=false 且 ellipsis=true 时自动在容器右边界优雅截断并补齐省略号，避免挤爆表格或工具窗行高。" },
     };
+    auto skillSpan = [&](const wchar_t* text, const wchar_t* key) {
+        RichSpan s;
+        s.text = text;
+        s.fg = linkFg;
+        s.mono = true;
+        s.weight = 500;
+        s.linkKey = key;
+        return s;
+    };
+    const std::vector<RichSpan> skillLine = {
+        { L"技能引用：" },
+        skillSpan(L"/reverse-skill-router", L"reverse-skill-router"),
+        { L" 可再次出现 " },
+        skillSpan(L"/reverse-skill-router", L"reverse-skill-router"),
+        { L"，/unknown-skill 保持普通文本。" },
+    };
 
     FontSpec mono = Tok::font(Tk::kFontBase);
     mono.size = 12.5f;
@@ -69,6 +85,7 @@ void demoRichTextShowcase() {
                        .spans = &logLine1,
                        .fontSpec = &mono,
                        .wrap = true,
+                       .selectable = true,
                        .onLinkClick = [clickedLink](std::wstring_view key) mutable {
                            clickedLink.set(L"已跳转链接 -> " + std::wstring(key));
                        },
@@ -78,8 +95,19 @@ void demoRichTextShowcase() {
                        .spans = &logLine2,
                        .fontSpec = &mono,
                        .wrap = true,
+                       .selectable = true,
                        .onLinkClick = [clickedLink](std::wstring_view key) mutable {
                            clickedLink.set(L"已跳转链接 -> " + std::wstring(key));
+                       },
+                   }, Mod().fillMaxWidth());
+
+                   RichText(RichTextProps{
+                       .spans = &skillLine,
+                       .fontSpec = &mono,
+                       .wrap = true,
+                       .selectable = true,
+                       .onLinkClick = [clickedLink](std::wstring_view key) mutable {
+                           clickedLink.set(L"已触发技能 -> " + std::wstring(key));
                        },
                    }, Mod().fillMaxWidth());
 
@@ -561,10 +589,10 @@ void demoWorkspaceDetachWindow() {
 }
 
 const Example kIdeExtExamples[] = {
-    { "RichText 轻量行内富文本（ANSI / 高亮胶囊 / 超链接 / 省略）",
-      "单节点渲染多样式片段，支持本地布局缓存、跨片段自动折行、单行省略、圆角高亮底色及悬停下划线超链接。",
+    { "RichText 轻量行内富文本（ANSI / 高亮胶囊 / 链接 / 选择复制 / 省略）",
+      "单节点渲染多样式片段，支持等宽/字重覆盖、文本拖选复制、Tab 链接导航与悬停点状下划线。",
       demoRichTextShowcase,
-      "RichText({ .spans = &spans, .wrap = true, .onLinkClick = onLink });" },
+      "RichText({ .spans = &spans, .wrap = true, .selectable = true, .onLinkClick = onLink });" },
     { "Tree 过滤高亮/标签色/键盘激活 & Table 行拖拽重排/键盘导航",
       "左侧 Tree 自动高亮过滤命中子串并应用自定义节点颜色；右侧 Table 支持按住行上下拖拽重排与方向键导航。",
       demoTreeFilterAndTableReorder,
@@ -584,7 +612,7 @@ const Example kIdeExtExamples[] = {
 };
 
 const ApiRow kIdeExtProps[] = {
-    { "RichTextProps::spans / onLinkClick", "const vector<RichSpan>* / fn", "空", "单节点渲染前景/圆角底色/粗斜体/下划线与可点击超链接" },
+    { "RichTextProps::spans / selectable / onLinkClick", "const vector<RichSpan>* / bool / fn", "空 / false / 空", "行内富文本、拖选复制、链接点击与键盘聚焦；RichSpan 支持 mono/weight" },
     { "TreeNode::labelColor / TreeProps::highlightFilterMatch", "Color / bool", "0 / true", "自定义节点前景色并自动高亮过滤词命中子串" },
     { "TreeProps::keyboardNavigation / onNodeActivate", "bool / fn(TreeNode)", "true / 空", "方向键/Enter/双击激活节点，F2 重命名期间自动让出键盘" },
     { "TableProps::rowDraggable / onRowReorder", "bool / fn(from, insertBefore)", "false / 空", "4px 阈值整行拖拽重排（排序/筛选/树表自动禁用）" },
@@ -607,7 +635,7 @@ void RegisterIdeExt(std::vector<DocSection>* out) {
         .title = "工作台交互扩展",
         .desc = "覆盖 RichText、Tree 过滤高亮、Table 行拖拽重排、CodeEditor 意图灯泡、多动作 Hunk Diff 及 WorkspaceDock 独立 OS 窗口。",
         .intro = "针对专业 IDE 场景补齐的五项高复用基础控件能力，均遵循单节点高性能绘制与零侵入向后兼容原则。",
-        .points = "RichText：单节点本地布局缓存，支持多色 ANSI、搜索高亮胶囊与超链接点击\n"
+        .points = "RichText：单节点本地布局缓存，支持多色 ANSI、高亮胶囊、文本选择复制与链接键盘导航\n"
                   "Tree & Table：过滤匹配子串高亮、节点着色、整行拖拽重排与完整键盘导航\n"
                   "CodeEditor & Diff：无抖动快速修复灯泡槽位与多动作 Hunk 图标按钮栏\n"
                   "WorkspaceDock：多播模型监听、独立 OS 工具窗分离与 WorkspaceToolHeader 复用",

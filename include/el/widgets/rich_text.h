@@ -20,6 +20,8 @@ struct RichSpan {
     bool italic = false;
     bool underline = false;
     std::wstring linkKey;   // 非空时可点击触发 onLinkClick，悬停显示手型光标与下划线
+    bool mono = false;      // 使用等宽代码字体族（行内代码/斜杠指令）
+    int weight = 0;         // >0 时覆盖字重（如 500 中等），0 继承基字体
 };
 
 struct RichTextProps {
@@ -28,6 +30,7 @@ struct RichTextProps {
     TokenId defaultColor = Tk::kColorTextRegular;
     bool wrap = true;
     bool ellipsis = false;
+    bool selectable = false;  // 支持拖选文本、Ctrl+A 全选与 Ctrl+C 复制
     std::function<void(std::wstring_view linkKey)> onLinkClick;
 };
 
