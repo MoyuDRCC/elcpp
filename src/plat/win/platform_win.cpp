@@ -757,8 +757,9 @@ el::Size Win32Platform::clientSizeDip(elc::WindowContext& ctx) const {
 
 LRESULT Win32Platform::pointerEvent(elc::WindowContext& ctx, el::InputType type, int button, LPARAM lp) {
     if (type == el::InputType::PointerDown) {
-        // 焦点位于原生子窗口（如 WebView2）时，点击父窗口自绘区域立即收回键盘焦点
-        if (GetFocus() != ctx.hwnd) SetFocus(ctx.hwnd);
+        // 仅对可激活窗口收回键盘焦点；WS_EX_NOACTIVATE 浮层跳过 SetFocus 避免抢占前台焦点
+        const bool no_activate = (GetWindowLongPtrW(ctx.hwnd, GWL_EXSTYLE) & WS_EX_NOACTIVATE) != 0;
+        if (!no_activate && GetFocus() != ctx.hwnd) SetFocus(ctx.hwnd);
         if (ctx.captureCount == 0) SetCapture(ctx.hwnd);
         ++ctx.captureCount;
     } else if (type == el::InputType::PointerUp) {
